@@ -57,6 +57,11 @@ helm upgrade tidewatch ./charts/tidewatch -n tidewatch-system --set agent.provid
 | `serviceMonitor.enabled` | `false` | Create a Prometheus Operator ServiceMonitor. |
 | `serviceMonitor.interval`, `.scrapeTimeout`, `.labels` | unset | ServiceMonitor tuning. |
 | `serviceMonitor.insecureSkipVerify` | `true` | Skip verification of the self-signed metrics cert. |
+| `grafanaDashboard.enabled` | `false` | Render a ConfigMap with the Grafana dashboard. See [docs/observability.md](../../docs/observability.md). |
+| `grafanaDashboard.labels`, `.annotations`, `.namespace` | `grafana_dashboard: "1"`, unset, release namespace | Sidecar label, e.g. `grafana_folder` annotation, target namespace. |
+| `prometheusRule.enabled` | `false` | Create a PrometheusRule with the Tidewatch alerts. |
+| `prometheusRule.labels`, `.namespace`, `.jobName`, `.runbookBaseURL` | unset | Extra labels (e.g. `release: kps`), namespace, scrape job label, runbook link base. |
+| `prometheusRule.thresholds.*` | see values.yaml | Alert thresholds and `for` durations. |
 | `rbac.createUserRoles` | `true` | metrics-reader and admin/editor/viewer ClusterRoles for the CRDs. |
 | `healthProbePort` | `8081` | Probe port. |
 | `resources` | 10m/64Mi requests, 500m/128Mi limits | Container resources. |
