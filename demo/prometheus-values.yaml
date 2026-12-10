@@ -1,8 +1,19 @@
-# Slim kube-prometheus-stack for the Tidewatch demo (no Alertmanager, node-exporter, Grafana).
+# Slim kube-prometheus-stack for the Tidewatch demo (no Alertmanager or node-exporter; Grafana loads the Tidewatch dashboard from a ConfigMap).
 alertmanager:
   enabled: false
 grafana:
-  enabled: false
+  enabled: true
+  # The sidecar picks up ConfigMaps labelled grafana_dashboard=1 (hack/demo.sh creates one).
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+  defaultDashboardsEnabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
 nodeExporter:
   enabled: false
 kubeStateMetrics:

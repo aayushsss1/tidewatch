@@ -1,0 +1,86 @@
+{{- if .Values.prometheusRule.enabled }}
+{{- $job := default (printf "%s-metrics-service" (include "tidewatch.fullname" .)) .Values.prometheusRule.jobName }}
+{{- $t := .Values.prometheusRule.thresholds }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "tidewatch.fullname" . }}
+  namespace: {{ default .Release.Namespace .Values.prometheusRule.namespace }}
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+    {{- with .Values.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+  - name: tidewatch.rules
+    rules:
+    - alert: TidewatchOperatorDown
+      expr: absent(up{job={{ $job | quote }}} == 1)
+      for: {{ $t.operatorDownFor }}
+      labels:
+        severity: critical
+      annotations:
+        summary: Tidewatch operator is down
+        description: Prometheus has not scraped a healthy Tidewatch operator (job {{ $job }}) for {{ $t.operatorDownFor }}. Workloads keep their last replica count and no forecasts are made.
+        runbook_url: {{ .Values.prometheusRule.runbookBaseURL }}#tidewatchoperatordown
+    - alert: TidewatchCapacityShortfall
+      expr: tidewatch_capacity_ratio > {{ $t.capacityRatio }}
+      for: {{ $t.capacityShortfallFor }}
+      labels:
+        severity: warning
+      annotations:
+        summary: Workload {{ "{{ $labels.namespace }}/{{ $labels.workload }}" }} is short of capacity
+        description: Capacity ratio of {{ "{{ $labels.namespace }}/{{ $labels.workload }}" }} is {{ "{{ $value | humanize }}" }} (above {{ $t.capacityRatio }}) for {{ $t.capacityShortfallFor }}. Load exceeds ready replicas times target per replica.
+        runbook_url: {{ .Values.prometheusRule.runbookBaseURL }}#tidewatchcapacityshortfall
+    - alert: TidewatchReconcileErrors
+      expr: sum by (controller) (rate(controller_runtime_reconcile_errors_total{job={{ $job | quote }}}[5m])) > 0
+      for: {{ $t.reconcileErrorsFor }}
+      labels:
+        severity: warning
+      annotations:
+        summary: Tidewatch controller {{ "{{ $labels.controller }}" }} keeps failing to reconcile
+        description: Controller {{ "{{ $labels.controller }}" }} has returned reconcile errors continuously for {{ $t.reconcileErrorsFor }}.
+        runbook_url: {{ .Values.prometheusRule.runbookBaseURL }}#tidewatchreconcileerrors
+    - alert: TidewatchEngineStalled
+      expr: |-
+        count(tidewatch_desired_replicas) > 0
+        and
+        sum(increase(tidewatch_decisions_total[{{ $t.engineStalledFor }}])) == 0
+      for: {{ $t.engineStalledFor }}
+      labels:
+        severity: critical
+      annotations:
+        summary: Tidewatch engine is not making decisions
+        description: Workloads are managed but no scaling decision was recorded for {{ $t.engineStalledFor }}. The engine may be blocked or not the leader.
+        runbook_url: {{ .Values.prometheusRule.runbookBaseURL }}#tidewatchenginestalled
+    - alert: TidewatchEngineHeld
+      expr: |-
+        sum by (namespace, workload) (rate(tidewatch_decisions_total{verdict=~"held|rejected"}[10m]))
+        / sum by (namespace, workload) (rate(tidewatch_decisions_total[10m])) > {{ $t.heldRatio }}
+      for: {{ $t.heldFor }}
+      labels:
+        severity: warning
+      annotations:
+        summary: Most decisions for {{ "{{ $labels.namespace }}/{{ $labels.workload }}" }} are held or rejected
+        description: More than {{ mulf $t.heldRatio 100 }}% of decisions for {{ "{{ $labels.namespace }}/{{ $labels.workload }}" }} were held or rejected for {{ $t.heldFor }}. Scale writes may be failing or a guardrail blocks every step.
+        runbook_url: {{ .Values.prometheusRule.runbookBaseURL }}#tidewatchengineheld
+    - alert: TidewatchAgentBudgetExhausted
+      expr: sum(increase(tidewatch_agent_investigations_total{result="skipped_budget_exhausted"}[15m])) > 0
+      for: {{ $t.agentBudgetFor }}
+      labels:
+        severity: warning
+      annotations:
+        summary: Tidewatch agent skipped investigations, token budget exhausted
+        description: Investigations were skipped because the hourly LLM token budget ran out. Raise agent.tokenBudgetPerHour or reduce trigger volume.
+        runbook_url: {{ .Values.prometheusRule.runbookBaseURL }}#tidewatchagentbudgetexhausted
+    - alert: TidewatchAgentCircuitOpen
+      expr: max by (provider) (tidewatch_agent_circuit_open) == 1
+      for: {{ $t.agentCircuitFor }}
+      labels:
+        severity: warning
+      annotations:
+        summary: LLM provider circuit breaker is open
+        description: The circuit breaker for provider {{ "{{ $labels.provider }}" }} has been open for {{ $t.agentCircuitFor }}. The agent cannot investigate; baseline forecasting continues.
+        runbook_url: {{ .Values.prometheusRule.runbookBaseURL }}#tidewatchagentcircuitopen
+{{- end }}

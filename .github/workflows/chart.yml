@@ -27,6 +27,25 @@ jobs:
         run: |
           helm lint charts/tidewatch
           helm lint charts/tidewatch --set serviceMonitor.enabled=true --set llm.baseURL=http://llm.example
+          helm lint charts/tidewatch --set grafanaDashboard.enabled=true --set prometheusRule.enabled=true
+
+      - name: Validate dashboard JSON
+        run: |
+          jq -e '.uid == "tidewatch" and (.panels | length > 0) and (.templating.list | length >= 3)' charts/tidewatch/dashboards/tidewatch.json
+          helm template tidewatch charts/tidewatch --set grafanaDashboard.enabled=true --show-only templates/grafana-dashboard.yaml > /dev/null
+
+      - name: Install promtool
+        run: |
+          PROM_VERSION=3.5.0
+          curl -fsSL "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/prometheus-${PROM_VERSION}.linux-amd64.tar.gz" \
+            | tar xz --strip-components=1 -C /usr/local/bin "prometheus-${PROM_VERSION}.linux-amd64/promtool"
+          promtool --version
+
+      - name: Check alert rules with promtool
+        run: |
+          helm template tidewatch charts/tidewatch --set prometheusRule.enabled=true \
+            --show-only templates/prometheusrule.yaml | yq '.spec' > "$RUNNER_TEMP/rules.yaml"
+          promtool check rules "$RUNNER_TEMP/rules.yaml"
 
       - name: Check chart CRDs and RBAC match config/
         run: |
@@ -39,7 +58,7 @@ jobs:
 
       - name: Validate rendered manifests
         run: |
-          for extra in "" "--set serviceMonitor.enabled=true --set metrics.secure=false --set replicaCount=2"; do
+          for extra in "" "--set serviceMonitor.enabled=true --set metrics.secure=false --set replicaCount=2" "--set grafanaDashboard.enabled=true --set prometheusRule.enabled=true --set prometheusRule.labels.release=kps"; do
             helm template tidewatch charts/tidewatch -n tidewatch-system $extra | kubeconform -strict -summary -ignore-missing-schemas \
               -schema-location default \
               -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'

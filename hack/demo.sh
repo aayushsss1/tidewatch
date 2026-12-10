@@ -65,6 +65,9 @@ helm upgrade --install kps prometheus-community/kube-prometheus-stack \
   --kube-context "$CTX" --namespace monitoring --create-namespace \
   -f demo/prometheus-values.yaml --wait --timeout 8m
 k -n monitoring rollout status "statefulset/prometheus-kps-kube-prometheus-stack-prometheus" --timeout=5m
+# Same dashboard JSON the Helm chart ships (grafanaDashboard.enabled); the Grafana sidecar loads it by label.
+k -n monitoring create configmap tidewatch-dashboard --from-file=tidewatch.json=charts/tidewatch/dashboards/tidewatch.json \
+  --dry-run=client -o yaml | k label --local -f - grafana_dashboard=1 -o yaml | k apply -f - >/dev/null
 
 step "3/9 build and load images"
 make docker-build IMG="$OP_IMG"
@@ -216,6 +219,12 @@ Prometheus UI:
 
   kubectl --context ${CTX} -n monitoring port-forward svc/${PROM_SVC} 9090:9090
   then open http://localhost:9090 and graph tidewatch_capacity_ratio{workload="frontend-deploy"}
+
+Grafana dashboard (Tidewatch, uid "tidewatch"):
+
+  kubectl --context ${CTX} -n monitoring port-forward svc/kps-grafana 3000:80
+  then open http://localhost:3000/d/tidewatch (user admin)
+  password: kubectl --context ${CTX} -n monitoring get secret kps-grafana -o jsonpath='{.data.admin-password}' | base64 -d
 
 Tear down with: make demo-down
 MSG

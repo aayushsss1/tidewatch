@@ -38,6 +38,10 @@ helm install tidewatch ./charts/tidewatch -n tidewatch-system --create-namespace
 
 After a release: `helm install tidewatch oci://ghcr.io/aayushsss1/charts/tidewatch --version 0.1.0 -n tidewatch-system --create-namespace`. See [charts/tidewatch/README.md](charts/tidewatch/README.md) for all values. Run `make helm-sync` after `make manifests` to refresh the chart's CRDs.
 
+### Dashboard and alerts
+
+`make demo` also loads a Grafana dashboard. The chart ships the same dashboard and a set of Prometheus alert rules (`grafanaDashboard.enabled`, `prometheusRule.enabled`). See [docs/observability.md](docs/observability.md) for the panels, alerts, runbooks and metrics.
+
 ## Agent (M2)
 
 The baseline is a deterministic forecast-driven scaler, and it keeps running whether or not the agent exists. The agent is an optional layer on top: an LLM that wakes only when something looks off, investigates with read-only tools, and proposes a *temporary override* of the baseline. It is off by default (`spec.agent.enabled: false`, and the operator starts with `--llm-provider=none`).

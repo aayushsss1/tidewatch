@@ -70,6 +70,38 @@ serviceMonitor:
   # The self-signed serving cert is not verifiable by Prometheus; set false once you provide your own metrics cert.
   insecureSkipVerify: true
 
+grafanaDashboard:
+  # Render a ConfigMap with the Tidewatch Grafana dashboard (dashboards/tidewatch.json).
+  enabled: false
+  # Namespace of the ConfigMap; defaults to the release namespace. The Grafana sidecar must watch it.
+  namespace: ""
+  # Default matches the kube-prometheus-stack Grafana sidecar.
+  labels:
+    grafana_dashboard: "1"
+  # E.g. grafana_folder: Tidewatch (sidecar folder annotation).
+  annotations: {}
+
+prometheusRule:
+  # Requires the Prometheus Operator CRDs.
+  enabled: false
+  namespace: ""
+  # Extra labels so your Prometheus selects the rule, e.g. release: kps.
+  labels: {}
+  # Job label of the operator scrape target. Defaults to the metrics Service name.
+  jobName: ""
+  # Alert annotations link to <runbookBaseURL>#<alertname lowercase>.
+  runbookBaseURL: https://github.com/aayushsss1/tidewatch/blob/main/docs/observability.md
+  thresholds:
+    operatorDownFor: 5m
+    capacityRatio: 1
+    capacityShortfallFor: 5m
+    reconcileErrorsFor: 15m
+    engineStalledFor: 10m
+    heldRatio: 0.5
+    heldFor: 15m
+    agentBudgetFor: 0m
+    agentCircuitFor: 10m
+
 rbac:
   # Aggregate-style admin/editor/viewer ClusterRoles for the Tidewatch CRDs and the metrics-reader role.
   createUserRoles: true
