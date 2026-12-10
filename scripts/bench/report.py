@@ -20,17 +20,23 @@ import pandas as pd
 
 HPA, KEDA_P, KEDA_C = "hpa", "keda-prometheus", "keda-cron"
 BASE, REGEX, AGENT, ORACLE = "tidewatch-baseline", "regex-rule", "tidewatch-agent", "oracle"
-CONFIGS = [HPA, KEDA_P, KEDA_C, BASE, REGEX, AGENT, ORACLE]
-TW_CONFIGS = {BASE, REGEX, AGENT}
+# Agent ablations (the agent with one input removed); they appear only when the CSV has them.
+ABLATIONS = ["tidewatch-agent-no-notes", "tidewatch-agent-no-track-records", "tidewatch-agent-no-memory",
+             "tidewatch-agent-no-grouping"]
+AGENT_CONFIGS = [AGENT] + ABLATIONS
+CONFIGS = [HPA, KEDA_P, KEDA_C, BASE, REGEX] + AGENT_CONFIGS + [ORACLE]
+TW_CONFIGS = {BASE, REGEX} | set(AGENT_CONFIGS)
 FAMILIES = ["flash-3x", "flash-5x", "cascade-4x", "flash-5x-slow", "cascade-4x-slow", "control"]
 B_FAMILIES = ["b-adversarial", "b-wrong-time"]
 SUM_COLS = ["breach_min", "overprov_rm", "underprov_rm", "scale_events", "lift_rm",
             "safety_violations", "skipped_steps"]
 LEAD_COLS = ["investigations", "llm_calls", "input_tokens", "output_tokens", "usd", "wall_seconds"]
+LEAD_TIME_COLS = ["prescale_lead_s", "override_lead_s"]
 RUN_KEY = ["scenario", "config", "guardrails", "repeat", "seed", "model"]
 # Okabe-Ito, colorblind safe.
 COLORS = {HPA: "#000000", KEDA_P: "#E69F00", KEDA_C: "#56B4E9", BASE: "#009E73",
-          REGEX: "#F0E442", AGENT: "#D55E00", ORACLE: "#0072B2"}
+          REGEX: "#F0E442", AGENT: "#D55E00", ORACLE: "#0072B2",
+          ABLATIONS[0]: "#CC79A7", ABLATIONS[1]: "#999999", ABLATIONS[2]: "#7F3C8D", ABLATIONS[3]: "#117733"}
 
 
 class _Holder:
@@ -57,7 +63,10 @@ def load(path) -> pd.DataFrame:
     runs["family"] = runs["scenario"].map(family)
     # Per-workload rows, kept for the per-workload capacity check.
     df["family"] = df["scenario"].map(family)
-    runs.attrs["workloads"] = _Holder(df[RUN_KEY + ["workload", "family", "underprov_rm"]])
+    # Lead-time columns were appended later; older CSVs lack them (and empty cells mean undefined).
+    for c in LEAD_TIME_COLS:
+        df[c] = pd.to_numeric(df[c], errors="coerce") if c in df.columns else np.nan
+    runs.attrs["workloads"] = _Holder(df[RUN_KEY + ["workload", "family", "underprov_rm"] + LEAD_TIME_COLS])
     runs["tokens"] = runs["input_tokens"] + runs["output_tokens"]
     return runs
 
@@ -135,9 +144,9 @@ def headline(runs: pd.DataFrame, profile: str) -> list:
             row["prevented_pct_iqr"] = tuple(pct_prevented(hb, x) if hb else None
                                              for x in (row["breach_iqr"][1], row["breach_iqr"][0]))
             row["extra_rm_iqr"] = tuple(x - ho for x in row["overprov_iqr"])
-        if cfg == AGENT:
-            ev = v[(v["config"] == AGENT) & ~is_b(v)]  # cost covers every non-B scenario, control included
-            bb = v[(v["config"] == AGENT) & is_b(v)]
+        if cfg in AGENT_CONFIGS:
+            ev = v[(v["config"] == cfg) & ~is_b(v)]  # cost covers every non-B scenario, control included
+            bb = v[(v["config"] == cfg) & is_b(v)]
             row["usd_per_run"], row["tokens_per_run"] = float(ev["usd"].mean()), float(ev["tokens"].mean())
             if len(bb):
                 row["b_usd_per_run"], row["b_tokens_per_run"] = float(bb["usd"].mean()), float(bb["tokens"].mean())
@@ -210,6 +219,38 @@ def b_section(runs: pd.DataFrame, profile: str) -> list:
                         # Only the lift configs can only add capacity; keda-cron is informational.
                         "never_below_baseline": (bool((m["d_underprov_rm"] <= 0).all())
                                                  if cfg in (AGENT, REGEX) else None)})
+    return out
+
+
+def lead_time_rows(runs: pd.DataFrame, profile: str) -> list:
+    """Median and IQR of prescale_lead_s and override_lead_s (seconds) by config and family.
+
+    One value per (run x workload) row that has the metric defined, repeats included. n is the
+    number of rows with a value and n_rows the number of rows (an undefined value means capacity
+    never arrived before the event's hold ended, or no override covered the event). Empty when the
+    CSV has no lead-time columns or no event rows.
+    """
+    wl = runs.attrs["workloads"].df
+    wl = wl[(wl["guardrails"] == profile) | (wl["guardrails"] == "n/a")]
+    if wl["prescale_lead_s"].isna().all() and wl["override_lead_s"].isna().all():
+        return []
+    out = []
+    fams = FAMILIES + B_FAMILIES
+    fams += sorted(set(wl["family"]) - set(fams))  # other scenario sets (smoke, custom)
+    for cfg in CONFIGS:
+        for fam in fams:
+            g = wl[(wl["config"] == cfg) & (wl["family"] == fam)]
+            if g.empty or (g["prescale_lead_s"].isna().all() and g["override_lead_s"].isna().all()
+                           and fam == "control"):
+                continue
+            row = {"config": cfg, "family": fam, "n_rows": int(len(g))}
+            for col, key in (("prescale_lead_s", "prescale"), ("override_lead_s", "override")):
+                x = g[col].dropna().to_numpy(dtype=float)
+                row["n_" + key] = int(len(x))
+                if len(x):
+                    row[key + "_median"] = float(np.median(x))
+                    row[key + "_iqr"] = iqr(x)
+            out.append(row)
     return out
 
 
@@ -359,7 +400,7 @@ def build(runs: pd.DataFrame) -> dict:
     res = {"has_agent": has_agent, "safety": safety(runs), "profiles": {}}
     for p in profiles(runs):
         pr = {"headline": headline(runs, p), "control": control_section(runs, p), "b": b_section(runs, p),
-              "paired": {}, "stats": stats_section(runs, p)}
+              "paired": {}, "stats": stats_section(runs, p), "prescale": lead_time_rows(runs, p)}
         if has_agent:
             for other in (BASE, REGEX):
                 m = paired(runs, AGENT, other, p)
@@ -500,6 +541,39 @@ def stats_md(st: dict) -> list:
     return L
 
 
+def lead_time_md(rows: list) -> list:
+    """The "Prescale lead time" table: family rows, config columns, cells median [IQR] (n defined/n rows)."""
+    if not rows:
+        return []
+    cfgs = [c for c in CONFIGS if any(r["config"] == c for r in rows)]
+    fams = list(dict.fromkeys(r["family"] for r in rows))
+    by = {(r["config"], r["family"]): r for r in rows}
+
+    def table(key):
+        body = []
+        for f in fams:
+            cells = []
+            for c in cfgs:
+                r = by.get((c, f))
+                if r is None or not r["n_" + key]:
+                    cells.append("-" if r is None else f"- (0/{r['n_rows']})")
+                else:
+                    lo, hi = r[key + "_iqr"]
+                    cells.append(f"{num(r[key + '_median'])} [{num(lo)} to {num(hi)}] ({r['n_' + key]}/{r['n_rows']})")
+            body.append([f] + cells)
+        return md_table(["family"] + cfgs, body)
+
+    L = ["### Prescale lead time", "",
+         "Seconds by which ready capacity covered the first event's peak load before the event started "
+         "(positive: early; negative: late; capped at 7200 for capacity already there 2 hours ahead). "
+         "Median [IQR] over run x workload rows; (n/N) counts rows where it is defined (capacity arrived before "
+         "the event's hold ended) out of all rows.", "", table("prescale"), ""]
+    if any(r["n_override"] for r in rows):
+        L += ["Override lead time: seconds between the first override that overlaps the event and the event "
+              "start (configs with overrides only).", "", table("override"), ""]
+    return L
+
+
 def render(runs: pd.DataFrame, res: dict, figs: dict, title: str) -> str:
     L = [f"# Benchmark summary: {title}", ""]
     L += ["## Breach-minutes per family (median over repeats)", ""]
@@ -527,7 +601,7 @@ def render(runs: pd.DataFrame, res: dict, figs: dict, title: str) -> str:
         L += [f"## Guardrails profile: {p}", "", "### Headline (flash and cascade families)", ""]
         rows = []
         for r in pr["headline"]:
-            agent = r["config"] == AGENT
+            agent = r["config"] in AGENT_CONFIGS
             rows.append([r["config"], num(r["breach"]) + (span(r.get("breach_iqr")) if agent else ""),
                          num(r["prevented_pct"], 1) + ("%" if r["prevented_pct"] is not None else ""),
                          num(r["extra_rm"]) + (span(r.get("extra_rm_iqr")) if agent else ""),
@@ -576,6 +650,7 @@ def render(runs: pd.DataFrame, res: dict, figs: dict, title: str) -> str:
                             for b in pr["b"]]), ""]
         else:
             L += ["No B-scenario rows.", ""]
+        L += lead_time_md(pr.get("prescale", []))
         L += stats_md(pr["stats"])
         L += ["### Figures", ""] + [f"![{cap}]({fn})" for fn, cap in figs.get(p, [])] + [""]
     return "\n".join(L)

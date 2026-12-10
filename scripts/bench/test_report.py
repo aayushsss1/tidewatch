@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -206,3 +207,62 @@ def test_friedman_section_drops_sparse_configs(runs):
     assert f is not None and "keda-cron" not in f["configs"] and f["excluded"] == ["keda-cron"]
     assert f["n"] == 3 and f["k"] == 4 and f["underpowered"]
     assert sum(f["mean_ranks"].values()) == pytest.approx(f["k"] * (f["k"] + 1) / 2)
+
+
+# ---------- prescale lead time ----------
+
+def with_lead_columns(tmp_path):
+    """mini.csv plus the appended lead-time columns, filled by config: hpa late and never for the
+    api workload, the agent early with overrides, nothing for control scenarios."""
+    df = pd.read_csv(CSV, keep_default_na=False)
+    pre = {"hpa": -120.0, "tidewatch-baseline": -60.0, "regex-rule": 300.0, "tidewatch-agent": 600.0}
+    ovr = {"regex-rule": 420.0, "tidewatch-agent": 900.0}
+    df["prescale_lead_s"] = [("" if "control" in s else pre.get(c, "")) for s, c in zip(df.scenario, df.config)]
+    df["override_lead_s"] = [("" if "control" in s else ovr.get(c, "")) for s, c in zip(df.scenario, df.config)]
+    # one undefined row: the hpa api workload never got capacity before the hold ended
+    df.loc[(df.config == "hpa") & (df.workload == "api"), "prescale_lead_s"] = ""
+    p = tmp_path / "lead.csv"
+    df.to_csv(p, index=False)
+    return p
+
+
+def test_old_csv_without_lead_columns_has_no_prescale_table(tmp_path):
+    report.main([str(CSV), "--out", str(tmp_path)])
+    assert "Prescale lead time" not in (tmp_path / "summary.md").read_text()
+    res = json.loads((tmp_path / "summary.json").read_text())
+    assert all(pr["prescale"] == [] for pr in res["profiles"].values())
+
+
+def test_lead_time_rows_median_iqr_and_counts(tmp_path):
+    runs = report.load(with_lead_columns(tmp_path))
+    rows = {(r["config"], r["family"]): r for r in report.lead_time_rows(runs, "matched")}
+    hpa = rows[("hpa", "flash-5x")]
+    assert hpa["n_rows"] == 2 and hpa["n_prescale"] == 1  # the api row is undefined
+    assert hpa["prescale_median"] == -120.0 and hpa["n_override"] == 0 and "override_median" not in hpa
+    ag = rows[("tidewatch-agent", "flash-5x")]
+    assert ag["prescale_median"] == 600.0 and ag["override_median"] == 900.0
+    assert ag["n_rows"] == ag["n_prescale"] == ag["n_override"] and ag["prescale_iqr"] == (600.0, 600.0)
+    assert not [k for k in rows if k[1] == "control"]  # control has no event, so no row
+    # An odd count has a real median and quartiles: values 100, 200, 300, 400.
+    wl = runs.attrs["workloads"].df
+    idx = wl.index[(wl.config == "tidewatch-baseline") & (wl.family == "flash-5x") & (wl.guardrails == "matched")]
+    vals = [100.0, 200.0, 300.0, 400.0][:len(idx)]
+    wl.loc[idx[:len(vals)], "prescale_lead_s"] = vals
+    r = next(r for r in report.lead_time_rows(runs, "matched") if (r["config"], r["family"]) == ("tidewatch-baseline", "flash-5x"))
+    assert r["prescale_median"] == float(np.median(vals))
+    assert r["prescale_iqr"] == (float(np.percentile(vals, 25)), float(np.percentile(vals, 75)))
+
+
+def test_lead_time_table_and_json(tmp_path):
+    out = tmp_path / "o"
+    report.main([str(with_lead_columns(tmp_path)), "--out", str(out)])
+    md = (out / "summary.md").read_text()
+    matched = md.split("## Guardrails profile: matched", 1)[1].split("## Guardrails profile: default")[0]
+    assert "### Prescale lead time" in matched and "Override lead time" in matched
+    row = next(l for l in matched.splitlines() if l.startswith("| flash-5x |") and "(1/2)" in l)
+    assert "-120" in row and "600" in row
+    res = json.loads((out / "summary.json").read_text())
+    p = res["profiles"]["matched"]["prescale"]
+    assert {r["config"] for r in p} >= {"hpa", "tidewatch-agent"} and all("prescale_median" in r or r["n_prescale"] == 0 for r in p)
+    # the rest of the report is untouched
+    assert "Paired deltas" in md and "Statistical tests" in md

@@ -1,4 +1,4 @@
-# CI smoke matrix: synthetic traces only (no Azure data), every config, run with
+# CI smoke matrix: synthetic traces only (no Azure data), every config (one agent ablation, to exercise that path), run with
 # --provider scripted. Paths are relative to this file.
 scenarios:
   - ../scenarios/smoke/flash.yaml
@@ -10,4 +10,5 @@ configs:
   - regex-rule
   - tidewatch-baseline
   - tidewatch-agent
+  - tidewatch-agent-no-notes
   - oracle
