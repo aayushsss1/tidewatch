@@ -343,3 +343,39 @@ func TestTools_CapQueryMetricsAndSimilarEpisodes(t *testing.T) {
 		t.Fatalf("episodes len=%d err=%v", len(out), err)
 	}
 }
+
+type trackedSource struct{ fakeSource }
+
+func (trackedSource) Forecasts(context.Context, WorkloadRef) (ForecastSet, error) {
+	return ForecastSet{Models: []ModelForecast{{
+		Name: "hw", Peak: 10, SMAPE: 0.123, Coverage: 0.9, Points: []ForecastPoint{{T: 1, Value: 2}},
+	}}}, nil
+}
+
+func TestForecastTools_OmitTrackRecords(t *testing.T) {
+	for _, tc := range []struct {
+		tool, desc string
+		omit       bool
+	}{
+		{"compare_forecasts", "sMAPE", false}, {"compare_forecasts", "sMAPE", true},
+		{"get_forecast", "", false}, {"get_forecast", "", true},
+	} {
+		sc := scope
+		sc.OmitTrackRecords = tc.omit
+		tl := find(t, For(trackedSource{}, sc), tc.tool)
+		out, err := tl.Run(context.Background(), webArg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hasTrack := strings.Contains(out, `"smape"`) || strings.Contains(out, `"coverage"`)
+		if hasTrack == tc.omit {
+			t.Errorf("%s omit=%v: track record present = %v: %s", tc.tool, tc.omit, hasTrack, out)
+		}
+		if !strings.Contains(out, `"peak":10`) || !strings.Contains(out, `"name":"hw"`) {
+			t.Errorf("%s omit=%v: forecast fields missing: %s", tc.tool, tc.omit, out)
+		}
+		if tc.desc != "" && strings.Contains(tl.Def().Description, tc.desc) == tc.omit {
+			t.Errorf("%s omit=%v: description %q", tc.tool, tc.omit, tl.Def().Description)
+		}
+	}
+}

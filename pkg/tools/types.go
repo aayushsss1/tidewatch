@@ -17,6 +17,9 @@ type Scope struct {
 	Namespaces   []string
 	Workloads    []WorkloadRef
 	RedactEvents bool
+	// OmitTrackRecords drops each model's accuracy (smape, coverage) from the forecast
+	// tools. Production leaves it false; the simulator's ablation study sets it.
+	OmitTrackRecords bool
 }
 
 // Source supplies tool data. A later task implements it over the engine,
@@ -64,6 +67,32 @@ type ModelForecast struct {
 	SMAPE    float64         `json:"smape"`
 	Coverage float64         `json:"coverage"`
 	Points   []ForecastPoint `json:"points,omitempty"`
+}
+
+// untracked is a ModelForecast without its track record, the form the forecast tools
+// return when Scope.OmitTrackRecords is set. The JSON names match ModelForecast's.
+type untracked struct {
+	Name     string          `json:"name"`
+	Peak     float64         `json:"peak"`
+	PeakAt   time.Time       `json:"peakAt"`
+	PeakLow  float64         `json:"peakLower"`
+	PeakHigh float64         `json:"peakUpper"`
+	Points   []ForecastPoint `json:"points,omitempty"`
+}
+
+// modelsView returns ms as the value a forecast tool puts in its result: ms itself, or
+// the track-record-free form.
+func modelsView(ms []ModelForecast, omitTrack bool) any {
+	if !omitTrack {
+		return ms
+	}
+	out := make([]untracked, len(ms))
+	for i, m := range ms {
+		out[i] = untracked{
+			Name: m.Name, Peak: m.Peak, PeakAt: m.PeakAt, PeakLow: m.PeakLow, PeakHigh: m.PeakHigh, Points: m.Points,
+		}
+	}
+	return out
 }
 
 // ForecastSet holds every model's forecast for a workload.

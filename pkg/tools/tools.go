@@ -193,9 +193,9 @@ func For(src Source, sc Scope) []llm.Tool {
 					m.Points = downsampleForecast(m.Points, 60)
 					ms = append(ms, m)
 				}
-				return map[string]any{"models": ms}, nil
+				return map[string]any{"models": modelsView(ms, sc.OmitTrackRecords)}, nil
 			}),
-		wl(sc, "compare_forecasts", "Each model's peak, peak time, interval and recent sMAPE/coverage for a workload.", nil,
+		wl(sc, "compare_forecasts", compareDesc(sc), nil,
 			func(ctx context.Context, w WorkloadRef, _ json.RawMessage) (map[string]any, error) {
 				fs, err := src.Forecasts(ctx, w)
 				if err != nil {
@@ -206,7 +206,7 @@ func For(src Source, sc Scope) []llm.Tool {
 					m.Points = nil
 					ms[i] = m
 				}
-				return map[string]any{"models": ms}, nil
+				return map[string]any{"models": modelsView(ms, sc.OmitTrackRecords)}, nil
 			}),
 		wl(sc, "get_workload_state", "Replicas, ready, requests/limits, ready-time, guardrails, overrides, approvals", nil,
 			func(ctx context.Context, w WorkloadRef, _ json.RawMessage) (map[string]any, error) {
@@ -276,6 +276,13 @@ func For(src Source, sc Scope) []llm.Tool {
 		noActionTool(),
 	}
 	return ts
+}
+
+func compareDesc(sc Scope) string {
+	if sc.OmitTrackRecords {
+		return "Each model's peak, peak time and interval for a workload."
+	}
+	return "Each model's peak, peak time, interval and recent sMAPE/coverage for a workload."
 }
 
 func opsNotes(src Source) llm.Tool {
