@@ -89,7 +89,7 @@ type planOptions struct {
 	Only        string   // glob over the scenario ID, or scenarioID/config
 	Configs     []string // restricts the configs when non-empty
 	Repeats     int      // overrides the agent's repeat count when > 0
-	Guardrails  string   // matched | default | both
+	Guardrails  string   // matched | default | none | both
 	MatrixFile  string
 	AgentConfig string
 }
@@ -97,10 +97,10 @@ type planOptions struct {
 // isTidewatch reports whether the config runs the real engine, and so has a guardrail profile.
 func isTidewatch(config string) bool {
 	switch config {
-	case baselines.NameRegexRule, baselines.NameTWBaseline, baselines.NameTWAgent:
+	case baselines.NameRegexRule, baselines.NameTWBaseline:
 		return true
 	}
-	return false
+	return baselines.IsAgent(config)
 }
 
 func guardrailProfiles(g string) ([]string, error) {
@@ -109,10 +109,12 @@ func guardrailProfiles(g string) ([]string, error) {
 		return []string{string(harness.GuardrailsMatched)}, nil
 	case string(harness.GuardrailsDefault):
 		return []string{string(harness.GuardrailsDefault)}, nil
+	case string(harness.GuardrailsNone):
+		return []string{string(harness.GuardrailsNone)}, nil
 	case "both":
 		return []string{string(harness.GuardrailsMatched), string(harness.GuardrailsDefault)}, nil
 	}
-	return nil, fmt.Errorf("--guardrails %q: want matched, default or both", g)
+	return nil, fmt.Errorf("--guardrails %q: want matched, default, none or both", g)
 }
 
 // plan expands the matrix into runs, scenarios outermost, in a deterministic order.
@@ -160,7 +162,7 @@ func plan(m Matrix, o planOptions) ([]plannedRun, error) {
 				}
 			}
 			repeats := max(m.Repeats[cfg], 1)
-			if o.Repeats > 0 && cfg == baselines.NameTWAgent {
+			if o.Repeats > 0 && baselines.IsAgent(cfg) {
 				repeats = o.Repeats
 			}
 			gs := []string{noGuardrails}

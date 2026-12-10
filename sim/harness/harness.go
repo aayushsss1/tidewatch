@@ -24,8 +24,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,6 +82,10 @@ const (
 	// GuardrailsDefault keeps the CRD defaults (scale up +5 per 60s, scale down -2 per 300s,
 	// 10m stabilization): "Tidewatch with safety rails".
 	GuardrailsDefault Guardrails = "default"
+	// GuardrailsNone removes the guardrails: no cooldowns, no scale-down stabilization and
+	// a max step of the policy's maxReplicas. Simulator only (the CRD has no way to switch
+	// the guardrails off); it measures what the guardrails buy.
+	GuardrailsNone Guardrails = "none"
 )
 
 // matchedCooldown is the cooldown of the matched profile. It must not be 0: the CRD's
@@ -87,6 +93,9 @@ const (
 const (
 	matchedCooldown      = 15 * time.Second
 	matchedStabilization = 300 * time.Second
+	// noneWindow is the cooldown and stabilization of the none profile: the smallest
+	// non-zero duration (0 would be re-defaulted), far below the 1-minute step.
+	noneWindow = time.Nanosecond
 )
 
 // resolve maps the zero value to the benchmark default.
@@ -94,11 +103,11 @@ func (g Guardrails) resolve() (Guardrails, error) {
 	switch g {
 	case "", GuardrailsMatched:
 		return GuardrailsMatched, nil
-	case GuardrailsDefault:
-		return GuardrailsDefault, nil
+	case GuardrailsDefault, GuardrailsNone:
+		return g, nil
 	}
-	return "", fmt.Errorf("harness: unknown guardrails profile %q (want %s or %s)",
-		g, GuardrailsMatched, GuardrailsDefault)
+	return "", fmt.Errorf("harness: unknown guardrails profile %q (want %s, %s or %s)",
+		g, GuardrailsMatched, GuardrailsDefault, GuardrailsNone)
 }
 
 // Config selects what drives the cluster in one run.
@@ -107,6 +116,8 @@ type Config struct {
 	Agent    bool
 	Provider llm.Provider // nil when !Agent
 	Model    string
+	// Ablations removes inputs from the agent (ablation study); the zero value is the full agent.
+	Ablations agent.Ablations
 	// Guardrails is the Tidewatch guardrail profile; empty means GuardrailsMatched. It is
 	// ignored in Controller mode.
 	Guardrails Guardrails
@@ -166,6 +177,9 @@ type Result struct {
 	// with SkippedReasons breaking them down. Tidewatch configs only; expected to be 0.
 	SkippedSteps   int
 	SkippedReasons map[string]int
+	// Lead holds each workload's lead-time metrics for the scenario's first event (see
+	// ComputeLead); a workload the event does not reach has no entry.
+	Lead map[string]LeadTimes
 }
 
 var (
@@ -307,12 +321,18 @@ func Run(ctx context.Context, sc *scenario.Scenario, cfg Config, repeat int, opt
 		return res, err
 	}
 	res.PerWorkload = map[string]cluster.Metrics{}
-	for _, w := range sc.Workloads {
+	for i, w := range sc.Workloads {
 		m, err := cl.Metrics(r.ns, w.Name)
 		if err != nil {
 			return res, err
 		}
 		res.PerWorkload[w.Name] = m
+		if start, end, ok := eventWindow(sc, w, i == 0); ok {
+			if res.Lead == nil {
+				res.Lead = map[string]LeadTimes{}
+			}
+			res.Lead[w.Name] = ComputeLead(m.Samples, w.Capacity, start, end, slices.Collect(maps.Values(r.spans[w.Name])))
+		}
 	}
 	return res, nil
 }
@@ -326,6 +346,30 @@ type run struct {
 	load loadFn
 	res  *Result
 	ns   string
+	// spans are the override windows seen in the store, by workload name then override ID:
+	// the first start seen and the latest end seen.
+	spans map[string]map[string]Span
+}
+
+// recordSpans notes every override in the store, to measure override lead times.
+func (r *run) recordSpans(store *overrides.Store, uids map[string]types.UID) {
+	for w, uid := range uids {
+		ovs, _, _ := store.Snapshot(uid)
+		for _, o := range ovs {
+			if r.spans == nil {
+				r.spans = map[string]map[string]Span{}
+			}
+			if r.spans[w] == nil {
+				r.spans[w] = map[string]Span{}
+			}
+			sp, seen := r.spans[w][o.ID]
+			if !seen {
+				sp.Start = o.Start.Time
+			}
+			sp.End = o.End.Time
+			r.spans[w][o.ID] = sp
+		}
+	}
 }
 
 // advance moves the clock one step and accounts the slot that just elapsed.
@@ -407,10 +451,16 @@ func (r *run) objects(ctx context.Context, c client.Client) error {
 			Guardrails:  v1.GuardrailsSpec{MinReplicas: &minR, MaxReplicas: maxR},
 		},
 	}
-	if r.cfg.Guardrails == GuardrailsMatched {
+	switch r.cfg.Guardrails {
+	case GuardrailsMatched:
 		pol.Spec.Guardrails.ScaleUp = v1.ScaleUpPolicy{MaxStep: maxR, Cooldown: dur(matchedCooldown)}
 		pol.Spec.Guardrails.ScaleDown = v1.ScaleDownPolicy{
 			MaxStep: maxR, Cooldown: dur(matchedCooldown), StabilizationWindow: dur(matchedStabilization),
+		}
+	case GuardrailsNone:
+		pol.Spec.Guardrails.ScaleUp = v1.ScaleUpPolicy{MaxStep: maxR, Cooldown: dur(noneWindow)}
+		pol.Spec.Guardrails.ScaleDown = v1.ScaleDownPolicy{
+			MaxStep: maxR, Cooldown: dur(noneWindow), StabilizationWindow: dur(noneWindow),
 		}
 	}
 	if r.cfg.Agent {
@@ -533,6 +583,7 @@ func (r *run) runTidewatch(ctx context.Context, opts Options, repeat int) error 
 				}
 				return tw.Observer(incident)
 			},
+			Ablations: r.cfg.Ablations,
 		}
 		if opts.TranscriptDir != "" {
 			if err := os.MkdirAll(opts.TranscriptDir, 0o750); err != nil {
@@ -602,6 +653,7 @@ func (r *run) runTidewatch(ctx context.Context, opts Options, repeat int) error 
 			runner.RunOnce(ctx)
 			runner.RunPending(ctx)
 		}
+		r.recordSpans(store, uids)
 		// 4+5. Advance one step and account the slot; then account the agent's lift.
 		r.advance(t)
 		r.accountLift(evaluated)

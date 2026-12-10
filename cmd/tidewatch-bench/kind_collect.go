@@ -323,6 +323,7 @@ func collectKind(ctx context.Context, pc *promClient, kc kindConfig) ([][]string
 			kc.Scenario, kc.Config, kc.Guardrails, "0", strconv.FormatInt(kc.Seed, 10), "", w,
 			f(acct.BreachMin), f(acct.OverRM), f(acct.UnderRM), strconv.Itoa(int(events)), "", "", "0",
 			"0", "", "0", "0", "0", "0", "false",
+			"", "", // prescale_lead_s, override_lead_s: not measured
 			kindEnv, p95, p99,
 		}
 		if i == 0 {

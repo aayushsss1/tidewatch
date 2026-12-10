@@ -65,7 +65,7 @@ func (p *scriptedProvider) Turn(_ context.Context, req llm.TurnRequest) (llm.Tur
 func runConfig(t *testing.T, sc *scenario.Scenario, name string) harness.Result {
 	t.Helper()
 	opts := baselines.Options{}
-	if name == baselines.NameTWAgent {
+	if baselines.IsAgent(name) {
 		opts.Provider = &scriptedProvider{floor: 55, end: sc.Epoch.Add(9*time.Hour + 40*time.Minute)}
 	}
 	e, err := baselines.New(name, sc, opts)
@@ -137,7 +137,7 @@ func TestAllConfigs_ExampleFlash(t *testing.T) {
 			}
 		}
 		breach[name], _, _ = sumMetrics(res)
-		if name == "tidewatch-agent" && (res.Investigations == 0 || res.LLMCalls == 0) {
+		if name == baselines.NameTWAgent && (res.Investigations == 0 || res.LLMCalls == 0) {
 			t.Errorf("agent config did no investigations: %+v", res)
 		}
 		t.Logf("%-18s breach_min=%v", name, breach[name])

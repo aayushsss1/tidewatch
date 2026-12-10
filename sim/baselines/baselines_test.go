@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aayushsss1/tidewatch/internal/agent"
 	"github.com/aayushsss1/tidewatch/sim/baselines"
 	"github.com/aayushsss1/tidewatch/sim/cluster"
 	"github.com/aayushsss1/tidewatch/sim/harness"
@@ -226,7 +227,7 @@ func TestNew(t *testing.T) {
 			t.Fatalf("%s: bad entry %+v", n, e)
 		}
 	}
-	if len(baselines.Names()) != 7 {
+	if len(baselines.Names()) != 11 {
 		t.Fatalf("names = %v", baselines.Names())
 	}
 	if _, err := baselines.New("nope", sc, baselines.Options{}); err == nil {
@@ -234,6 +235,39 @@ func TestNew(t *testing.T) {
 	}
 	if _, err := baselines.New(baselines.NameTWAgent, sc, baselines.Options{}); err == nil {
 		t.Fatal("tidewatch-agent without a provider should error")
+	}
+}
+
+func TestNew_AgentAblations(t *testing.T) {
+	sc := flatScenario(t, "1m", 4, "30m", "")
+	want := map[string]agent.Ablations{
+		baselines.NameTWAgent:               {},
+		baselines.NameTWAgentNoNotes:        {NoNotes: true},
+		baselines.NameTWAgentNoTrackRecords: {NoTrackRecords: true},
+		baselines.NameTWAgentNoMemory:       {NoMemory: true},
+		baselines.NameTWAgentNoGrouping:     {NoGrouping: true},
+	}
+	for name, abl := range want {
+		if !baselines.IsAgent(name) {
+			t.Errorf("%s: IsAgent = false", name)
+		}
+		if _, err := baselines.New(name, sc, baselines.Options{}); err == nil {
+			t.Errorf("%s without a provider should error", name)
+		}
+		opts := baselines.Options{Provider: &scriptedProvider{}, Guardrails: harness.GuardrailsNone}
+		e, err := baselines.New(name, sc, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := e.Config
+		if !c.Agent || c.Ablations != abl || c.Name != name || c.Guardrails != harness.GuardrailsNone {
+			t.Errorf("%s: config = %+v, want ablations %+v", name, e.Config, abl)
+		}
+	}
+	for _, n := range []string{baselines.NameHPA, baselines.NameRegexRule, baselines.NameTWBaseline} {
+		if baselines.IsAgent(n) {
+			t.Errorf("%s must not be an agent config", n)
+		}
 	}
 }
 

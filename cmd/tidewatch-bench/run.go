@@ -46,10 +46,14 @@ const (
 // csvHeader is the results.csv schema: one row per (run x workload). The run-level columns
 // (skipped_steps through wall_seconds) are written on the lead workload's row only (lead =
 // true) and are 0 on the others, so summing a column over a run's rows gives the run total.
+// prescale_lead_s and override_lead_s are per workload and empty when undefined (see
+// harness.ComputeLead); they were appended after the first schema, and the report reads
+// CSVs without them.
 var csvHeader = []string{
 	"scenario", "config", "guardrails", "repeat", "seed", "model", "workload",
 	"breach_min", "overprov_rm", "underprov_rm", "scale_events", "lift_rm", "safety_violations", "skipped_steps",
 	"investigations", "llm_calls", "input_tokens", "output_tokens", "usd", "wall_seconds", "lead",
+	"prescale_lead_s", "override_lead_s",
 }
 
 // executor runs one planned run. The default one drives the real harness.
@@ -89,7 +93,8 @@ func runCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	fs.StringVar(&rc.BaseURL, "base-url", "", "API base URL for --provider openai, e.g. http://localhost:11434/v1")
 	fs.Float64Var(&rc.PriceIn, "price-in", 0, "--provider openai: USD per million input tokens, for spend accounting")
 	fs.Float64Var(&rc.PriceOut, "price-out", 0, "--provider openai: USD per million output tokens, for spend accounting")
-	fs.StringVar(&rc.Guardrails, "guardrails", "matched", "matched, default or both")
+	fs.StringVar(&rc.Guardrails, "guardrails", "matched",
+		"matched, default, none (no guardrails) or both (matched and default)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -114,8 +119,8 @@ func (rc *runConfig) provider() (llm.Provider, error) {
 		return scriptedProvider{}, nil
 	case providerAnthropic:
 		if rc.key == "" {
-			return nil, fmt.Errorf("the %s config needs %s for --provider anthropic (use --provider scripted for a free run)",
-				baselines.NameTWAgent, keyEnv)
+			return nil, fmt.Errorf("the agent configs need %s for --provider anthropic (use --provider scripted for a free run)",
+				keyEnv)
 		}
 		if _, ok := usd(rc.Model, 0, 0, 0, 0); !ok {
 			return nil, fmt.Errorf("no price for model %q; add it to the price table in cmd/tidewatch-bench/price.go", rc.Model)
@@ -161,7 +166,7 @@ func (rc *runConfig) harnessExec(prov llm.Provider) executor {
 
 // modelFor is the model column of a config: only the agent calls a model.
 func (rc *runConfig) modelFor(config string) string {
-	if config != baselines.NameTWAgent {
+	if !baselines.IsAgent(config) {
 		return ""
 	}
 	if rc.Provider == providerScripted {
@@ -188,7 +193,7 @@ func execute(ctx context.Context, rc runConfig, stdout io.Writer) error {
 		runs[i].Model = rc.modelFor(runs[i].Config)
 	}
 	var prov llm.Provider
-	if slices.ContainsFunc(runs, func(p plannedRun) bool { return p.Config == baselines.NameTWAgent }) {
+	if slices.ContainsFunc(runs, func(p plannedRun) bool { return baselines.IsAgent(p.Config) }) {
 		if prov, err = rc.paidProvider(); err != nil {
 			return err
 		}
@@ -248,7 +253,7 @@ func execute(ctx context.Context, rc runConfig, stdout io.Writer) error {
 		// Stop before a run that would take the estimate to the cap: the next agent run is
 		// expected to cost the running mean (0 before any agent run, so the check is spent >= cap).
 		next := 0.0
-		if p.Config == baselines.NameTWAgent {
+		if baselines.IsAgent(p.Config) {
 			next = meanAgent()
 		}
 		if rc.MaxUSD > 0 && spent+next >= rc.MaxUSD {
@@ -271,7 +276,7 @@ func execute(ctx context.Context, rc runConfig, stdout io.Writer) error {
 		cost := rc.resultCost(p.Model, res) // tokens of a failed run still count
 		spent += cost
 		sessionSpent += cost
-		if p.Config == baselines.NameTWAgent {
+		if baselines.IsAgent(p.Config) {
 			agentRuns++
 		}
 		if err != nil {
@@ -358,6 +363,15 @@ func rowsFor(sc *scenario.Scenario, p plannedRun, seed int64, res harness.Result
 			f(m.BreachMinutes), f(m.OverprovRM), f(m.UnderprovRM), strconv.Itoa(m.ScaleEvents), f(m.LiftRM),
 			strconv.Itoa(m.SafetyViolation), "0",
 			"0", "0", "0", "0", "0", "0", "false",
+			"", "",
+		}
+		if lt, ok := res.Lead[w.Name]; ok {
+			if lt.HasPrescale {
+				row[21] = f(lt.Prescale.Seconds())
+			}
+			if lt.HasOverride {
+				row[22] = f(lt.Override.Seconds())
+			}
 		}
 		if i == 0 {
 			row[13] = strconv.Itoa(res.SkippedSteps)
@@ -426,7 +440,7 @@ func readPrior(resultsPath, failedPath string) (prior, error) {
 		if u, err := strconv.ParseFloat(r[18], 64); err == nil {
 			p.spent += u
 		}
-		if r[1] == baselines.NameTWAgent && r[20] == "true" {
+		if baselines.IsAgent(r[1]) && r[20] == "true" {
 			p.agentRuns++
 		}
 	}
@@ -438,7 +452,7 @@ func readPrior(resultsPath, failedPath string) (prior, error) {
 		if u, err := strconv.ParseFloat(r[5], 64); err == nil {
 			p.spent += u
 		}
-		if r[1] == baselines.NameTWAgent {
+		if baselines.IsAgent(r[1]) {
 			p.agentRuns++
 		}
 	}
