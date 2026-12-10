@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -108,3 +109,100 @@ def test_full_report_writes_everything(tmp_path):
     assert len(list(tmp_path.glob("*.png"))) == 6  # 3 figures x 2 profiles
     pc = pd.read_csv(tmp_path / "paired_tidewatch-baseline_matched.csv")
     assert len(pc) == 6 and "d_underprov_rm" in pc.columns
+
+
+# ---------- statistical tests ----------
+
+def test_holm_hand_computed():
+    # sorted 0.01, 0.03, 0.04 -> 3*0.01, 2*0.03, 1*0.04 -> monotone max -> 0.03, 0.06, 0.06
+    assert report.holm([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.06, 0.06])
+    assert report.holm([0.6, 0.01]) == pytest.approx([0.6, 0.02])
+    assert report.holm([0.6, 0.9]) == [1.0, 1.0]  # capped at 1
+
+
+def test_cliffs_delta_and_labels():
+    assert report.cliffs_delta([5, 6], [1, 2]) == 1.0
+    assert report.cliffs_delta([1, 2], [5, 6]) == -1.0
+    assert report.cliffs_delta([1, 2, 3], [2, 2, 2]) == 0.0
+    assert report.cliffs_delta([1, 3], [2]) == 0.0
+    assert [report.cliffs_label(x) for x in (0.1, 0.2, 0.4, -0.5)] == ["negligible", "small", "medium", "large"]
+    assert report.cliffs_label(0.147) == "small" and report.cliffs_label(0.33) == "medium"
+
+
+def test_bootstrap_ci():
+    d = np.array([1.0, 2.0, 3.0, 10.0])
+    lo, hi = report.bootstrap_ci(d)
+    rng = np.random.default_rng(report.BOOT_SEED)
+    means = d[rng.integers(0, 4, size=(10_000, 4))].mean(axis=1)
+    assert (lo, hi) == pytest.approx(tuple(np.percentile(means, [2.5, 97.5])))
+    assert report.bootstrap_ci(d) == (lo, hi)  # fixed seed: reproducible
+    assert 1.0 <= lo < d.mean() < hi <= 10.0
+    assert report.bootstrap_ci([4.0, 4.0, 4.0]) == (4.0, 4.0)
+
+
+def test_wilcoxon_p():
+    from scipy.stats import wilcoxon
+    d = [1.5, -0.5, 2.0, 3.0, 0.0, 4.0, 2.5, 1.0]
+    assert report.wilcoxon_p(d) == pytest.approx(wilcoxon(d, zero_method="zsplit").pvalue)
+    assert report.wilcoxon_p([0, 0, 0]) == 1.0
+
+
+def test_friedman_ranks():
+    from scipy.stats import friedmanchisquare
+    m = np.array([[1, 2, 3], [1, 3, 2], [1, 2, 3]])
+    chi2, p, ranks = report.friedman_ranks(m)
+    assert ranks == pytest.approx([1.0, 7 / 3, 8 / 3])
+    assert chi2 == pytest.approx(14 / 3)  # 12/(3*3*4) * (9+49+64) - 3*3*4
+    assert (chi2, p) == pytest.approx(friedmanchisquare(*m.T))
+    # ties get average ranks
+    assert report.friedman_ranks([[1, 1, 3], [2, 2, 5]])[2] == pytest.approx([1.5, 1.5, 3.0])
+
+
+def test_nemenyi_cd():
+    # Demsar (2006) table: q_0.05(k=3)/sqrt(2) = 2.343; CD = that * sqrt(k(k+1)/(6n))
+    assert report.nemenyi_cd(3, 10) == pytest.approx(2.343 * np.sqrt(12 / 60), abs=2e-3)
+    assert report.nemenyi_cd(5, 20) == pytest.approx(2.728 * np.sqrt(30 / 120), abs=2e-3)
+
+
+def test_scenario_level_aggregation_and_comparisons(runs):
+    sv = report.scenario_values(runs, "matched")
+    a = sv[(sv.config == "tidewatch-agent") & (sv.scenario == F)].iloc[0]
+    assert a.breach_min == 8  # repeats total 10 and 6 -> median 8: repeats collapse to one value
+    comps = report.stat_comparisons(runs, "matched")
+    pairs = {(c["a"], c["b"]) for c in comps}
+    assert pairs == {("tidewatch-agent", "tidewatch-baseline"), ("tidewatch-agent", "regex-rule"),
+                     ("tidewatch-baseline", "hpa"), ("regex-rule", "keda-cron")}  # no keda-prometheus rows
+    c = next(c for c in comps if (c["a"], c["b"], c["metric"]) == ("tidewatch-agent", "tidewatch-baseline", "breach_min"))
+    # scenarios: flash 8 vs 30, control 0 vs 0, adversarial 2 vs 2 -> diffs -22, 0, 0
+    assert c["n"] == 3 and c["mean_diff"] == pytest.approx(-22 / 3) and c["median_diff"] == 0
+    assert c["underpowered"] and not c["no_difference"]
+    assert all(0 <= c["p_holm"] <= 1 and c["p_holm"] >= c["p"] for c in comps)
+
+
+def test_all_zero_differences():
+    c = report.wilcoxon_p([0.0, 0.0])
+    assert c == 1.0 and report.fmt_p(c, True, True) == "1 (no difference)"
+
+
+def test_statistics_in_report(tmp_path):
+    import json
+    report.main([str(CSV), "--out", str(tmp_path)])
+    md = (tmp_path / "summary.md").read_text()
+    matched = md.split("## Guardrails profile: matched", 1)[1].split("## Guardrails profile: default")[0]
+    assert "### Statistical tests" in matched and "tidewatch-agent - tidewatch-baseline" in matched
+    assert "underpowered (n<6)" in matched and "Cliff's delta" in matched
+    st = json.loads((tmp_path / "summary.json").read_text())["profiles"]["matched"]["stats"]
+    c = st["comparisons"][0]
+    for k in ("n", "mean_diff", "median_diff", "ci_lo", "ci_hi", "p", "p_holm", "cliffs_delta", "cliffs_label",
+              "underpowered"):
+        assert k in c
+    assert st["comparisons"][0]["a"] == "tidewatch-agent"
+    f = st["friedman"]
+    assert f is None or {"mean_ranks", "nemenyi_cd", "chi2", "p", "n", "k"} <= set(f)
+
+
+def test_friedman_section_drops_sparse_configs(runs):
+    f = report.friedman_section(runs, "matched")
+    assert f is not None and "keda-cron" not in f["configs"] and f["excluded"] == ["keda-cron"]
+    assert f["n"] == 3 and f["k"] == 4 and f["underpowered"]
+    assert sum(f["mean_ranks"].values()) == pytest.approx(f["k"] * (f["k"] + 1) / 2)

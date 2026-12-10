@@ -147,6 +147,53 @@ Two layers, deliberately kept apart:
   baselines.
 - Six workloads from one trace and one event placement per workload is a small sample.
 
+### Statistics
+
+`summary.md` and `summary.json` carry a "Statistical tests" section for each guardrails profile
+(`profiles.<name>.stats` in the JSON). The code is in `scripts/bench/report.py`; every test is a small pure function with unit tests.
+
+**Unit of analysis.** The agent runs 5 repeats per scenario and the other configs run once. Repeats of one scenario are not
+independent evidence about other scenarios, so before any test the report takes the **median over repeats per
+(scenario, seed, config)**. Each scenario then contributes exactly one value per config, and a test's `n` is a count of scenarios
+(all families, control and B included). The paired-delta tables above are per run and are unchanged.
+
+**Why paired, non-parametric tests.** Configs run the same scenarios on the same cluster seed (common random numbers), so the
+natural unit is the per-scenario difference. Breach-minutes and replica-minutes are heavily skewed with many zeros and a few
+large scenarios, and there are few scenarios, so normality of the differences cannot be assumed. Rank-based tests make no such assumption.
+
+**Comparisons.** Agent minus tidewatch-baseline, agent minus regex-rule, tidewatch-baseline minus hpa, tidewatch-baseline minus
+keda-prometheus and regex-rule minus keda-cron, each only when both configs are present, for three metrics: `breach_min`,
+`underprov_rm` and `overprov_rm`. Differences are first minus second, so negative breach-minutes means the first config is better.
+For each (comparison, metric) the report gives:
+
+- `n`, the mean and the median paired difference.
+- A 95% percentile **bootstrap CI** of the mean difference: 10,000 resamples of the pairs with replacement, fixed seed (reproducible).
+  It quantifies the size of the effect; a CI that excludes 0 agrees with a small p-value but is easier to read.
+- A two-sided **paired Wilcoxon signed-rank** p-value (`scipy.stats.wilcoxon`, `zero_method="zsplit"`: zero differences are split
+  between the positive and negative ranks instead of dropped). When every difference is zero the test is undefined; the report
+  records p = 1 and prints "no difference".
+- A **Holm-Bonferroni** adjusted p-value. A profile makes many comparisons x metrics, and at a 5% level about one in twenty
+  true-null tests would look significant by chance. Holm controls the probability of any false positive across the whole family of
+  tests in the profile, and is never less powerful than plain Bonferroni. Read the adjusted column, not the raw one, when deciding
+  whether an effect is real.
+- **Cliff's delta**, the probability that a value of the first config exceeds one of the second minus the reverse probability, over
+  all scenario-value pairs; it runs from -1 to 1. It is an effect size that does not depend on units or outliers. Magnitude labels:
+  below 0.147 negligible, below 0.33 small, below 0.474 medium, otherwise large. The sign says which config has the larger
+  values (for these metrics, negative means the first config is lower, usually better). Significance and effect size answer different questions: with
+  many scenarios a negligible effect can be significant, and with few a large effect cannot.
+
+**Friedman and Nemenyi.** A Friedman test on scenario-level `breach_min` asks whether the configs differ at all when ranked within each
+scenario (rank 1 = fewest breach-minutes, ties share average ranks). The report lists each config's mean rank and the **Nemenyi
+critical difference** at alpha 0.05, computed as `q / sqrt(2) * sqrt(k(k+1) / (6n))` with `q` the 0.95 quantile of the studentized
+range for `k` configs and infinite degrees of freedom (`scipy.stats.studentized_range`). Two configs whose mean ranks differ by more
+than the critical difference are significantly different. Only scenarios on which every included config has a value are used; a
+config that covers few scenarios (keda-cron runs only some) is dropped, least coverage first, until the shared set holds at least half the scenarios of the
+best-covered config, and the dropped configs are listed.
+
+**Small samples.** If `n < 6` the numbers are still reported but p-values are marked "underpowered (n<6)" (`underpowered: true` in
+the JSON): with fewer than six pairs a two-sided Wilcoxon test cannot reach p < 0.05 even when every difference has the same sign.
+Treat them as descriptive.
+
 ## Reproducing
 
 All commands run from the repository root. The simulator needs envtest binaries; the make
@@ -189,7 +236,7 @@ targets set them up.
    make bench-report CSV=bin/bench/results.csv OUT=docs/benchmarks/<run-name>
    ```
 
-   This creates a virtualenv in `bin/bench-venv` from `scripts/bench/requirements.txt` and writes
+   This creates a virtualenv in `bin/bench-venv` from `scripts/bench/requirements.txt` (and reinstalls when that file changes) and writes
    `summary.md`, `summary.json` and PNG figures. The report prints a loud warning if any
    safety counter is non-zero. Without agent rows it renders everything else and marks the
    agent numbers as pending. Run `bin/bench-venv/bin/python -m pytest scripts/bench` for the
