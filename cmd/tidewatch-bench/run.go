@@ -16,6 +16,7 @@ import (
 
 	"github.com/aayushsss1/tidewatch/pkg/llm"
 	"github.com/aayushsss1/tidewatch/pkg/llm/anthropic"
+	"github.com/aayushsss1/tidewatch/pkg/llm/openai"
 	"github.com/aayushsss1/tidewatch/sim/baselines"
 	"github.com/aayushsss1/tidewatch/sim/harness"
 	"github.com/aayushsss1/tidewatch/sim/scenario"
@@ -35,9 +36,11 @@ import (
 
 const (
 	providerAnthropic = "anthropic"
+	providerOpenAI    = "openai"
 	providerScripted  = "scripted"
 	defaultModel      = "claude-haiku-5-5"
 	keyEnv            = "ANTHROPIC_API_KEY"
+	openaiKeyEnv      = "OPENAI_API_KEY" // optional: local servers need none
 )
 
 // csvHeader is the results.csv schema: one row per (run x workload). The run-level columns
@@ -60,6 +63,8 @@ type runConfig struct {
 	Resume                             bool
 	MaxUSD                             float64
 	Guardrails                         string
+	BaseURL                            string  // openai provider: API root (empty = api.openai.com)
+	PriceIn, PriceOut                  float64 // openai provider: USD per million tokens (0 = free)
 
 	// Test seams.
 	load func(path string) (*scenario.Scenario, error)
@@ -73,13 +78,17 @@ func runCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	var cfgs string
 	fs.StringVar(&rc.Matrix, "matrix", "", "matrix YAML file (required)")
 	fs.StringVar(&rc.Out, "out", "", "output directory (required)")
-	fs.StringVar(&rc.Provider, "provider", providerAnthropic, "anthropic or scripted")
+	fs.StringVar(&rc.Provider, "provider", providerAnthropic,
+		"anthropic, openai (any OpenAI-compatible server) or scripted")
 	fs.StringVar(&rc.Model, "model", defaultModel, "model for the agent config")
 	fs.IntVar(&rc.Repeats, "repeats", 0, "override the agent config's repeat count")
 	fs.StringVar(&rc.Only, "only", "", "run only scenarios matching this glob (scenario ID or ID/config)")
 	fs.StringVar(&cfgs, "config", "", "run only these configs (comma separated)")
 	fs.BoolVar(&rc.Resume, "resume", false, "skip runs already present in results.csv")
 	fs.Float64Var(&rc.MaxUSD, "max-usd", 0, "stop before a run once the estimated spend exceeds this (0 = no limit)")
+	fs.StringVar(&rc.BaseURL, "base-url", "", "API base URL for --provider openai, e.g. http://localhost:11434/v1")
+	fs.Float64Var(&rc.PriceIn, "price-in", 0, "--provider openai: USD per million input tokens, for spend accounting")
+	fs.Float64Var(&rc.PriceOut, "price-out", 0, "--provider openai: USD per million output tokens, for spend accounting")
 	fs.StringVar(&rc.Guardrails, "guardrails", "matched", "matched, default or both")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -91,6 +100,9 @@ func runCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		rc.Configs = strings.Split(cfgs, ",")
 	}
 	rc.key = os.Getenv(keyEnv)
+	if rc.Provider == providerOpenAI {
+		rc.key = os.Getenv(openaiKeyEnv)
+	}
 	defer func() { _ = harness.Shutdown() }()
 	return execute(ctx, rc, stdout)
 }
@@ -109,8 +121,13 @@ func (rc *runConfig) provider() (llm.Provider, error) {
 			return nil, fmt.Errorf("no price for model %q; add it to the price table in cmd/tidewatch-bench/price.go", rc.Model)
 		}
 		return anthropic.New(rc.key, rc.Model), nil
+	case providerOpenAI:
+		if rc.PriceIn < 0 || rc.PriceOut < 0 {
+			return nil, errors.New("--price-in and --price-out must not be negative")
+		}
+		return openai.New(rc.key, rc.Model, openai.WithBaseURL(rc.BaseURL)), nil
 	}
-	return nil, fmt.Errorf("--provider %q: want anthropic or scripted", rc.Provider)
+	return nil, fmt.Errorf("--provider %q: want anthropic, openai or scripted", rc.Provider)
 }
 
 // paidProvider builds the provider and, for the paid one, insists on a spend cap.
@@ -119,7 +136,9 @@ func (rc *runConfig) paidProvider() (llm.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	if rc.Provider == providerAnthropic && rc.MaxUSD <= 0 {
+	// A local openai-compatible server at price 0 costs nothing and needs no cap.
+	paid := rc.Provider == providerAnthropic || (rc.Provider == providerOpenAI && (rc.PriceIn > 0 || rc.PriceOut > 0))
+	if paid && rc.MaxUSD <= 0 {
 		return nil, errors.New("run: this plan makes paid model calls; refusing to start without a spend cap. " +
 			"Pass --max-usd (for example --max-usd 5)")
 	}
@@ -249,7 +268,7 @@ func execute(ctx context.Context, rc runConfig, stdout io.Writer) error {
 		t0 := time.Now()
 		res, err := exec(ctx, cur, p, seed)
 		wall := time.Since(t0).Seconds()
-		cost := resultCost(p.Model, res) // tokens of a failed run still count
+		cost := rc.resultCost(p.Model, res) // tokens of a failed run still count
 		spent += cost
 		sessionSpent += cost
 		if p.Config == baselines.NameTWAgent {
@@ -292,7 +311,15 @@ func execute(ctx context.Context, rc runConfig, stdout io.Writer) error {
 	return nil
 }
 
-func resultCost(model string, res harness.Result) float64 {
+// resultCost estimates the spend of a run. The openai provider is priced by
+// --price-in/--price-out; the anthropic one by the built-in price table.
+func (rc *runConfig) resultCost(model string, res harness.Result) float64 {
+	if rc.Provider == providerOpenAI {
+		if model == "" { // configs that call no model
+			return 0
+		}
+		return (float64(res.InputTokens)*rc.PriceIn + float64(res.OutputTokens)*rc.PriceOut) / 1e6
+	}
 	c, _ := usd(model, res.InputTokens, res.OutputTokens, res.LongInputTokens, res.LongOutputTokens)
 	return c
 }

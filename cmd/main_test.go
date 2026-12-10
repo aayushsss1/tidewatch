@@ -31,3 +31,21 @@ func TestWebhookURL_LookupHasTenSecondTimeout(t *testing.T) {
 		t.Fatalf("lookup context deadline = %v (set=%v), want about 10s", r.deadline.Sub(start), r.ok)
 	}
 }
+
+func TestNewProvider(t *testing.T) {
+	t.Setenv(apiKeyEnv, "")
+	if p := newProvider(providerNone, "m", ""); p != nil {
+		t.Errorf("none = %v", p)
+	}
+	if p := newProvider("bogus", "m", ""); p != nil {
+		t.Errorf("unknown = %v", p)
+	}
+	if p := newProvider(providerAnthropic, "m", ""); p != nil {
+		t.Errorf("anthropic without a key = %v, want nil", p)
+	}
+	// The openai provider needs no key: local servers usually have none.
+	p := newProvider(providerOpenAI, "qwen3:32b", "http://ollama.ollama:11434/v1")
+	if p == nil || p.Name() != "openai" || p.Model() != "qwen3:32b" {
+		t.Errorf("openai = %v", p)
+	}
+}

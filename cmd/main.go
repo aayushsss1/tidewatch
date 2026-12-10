@@ -50,6 +50,7 @@ import (
 	"github.com/aayushsss1/tidewatch/internal/workload"
 	"github.com/aayushsss1/tidewatch/pkg/llm"
 	"github.com/aayushsss1/tidewatch/pkg/llm/anthropic"
+	"github.com/aayushsss1/tidewatch/pkg/llm/openai"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -68,6 +69,7 @@ func init() {
 const (
 	providerNone      = "none"
 	providerAnthropic = "anthropic"
+	providerOpenAI    = "openai"
 	apiKeyEnv         = "TIDEWATCH_LLM_API_KEY" //nolint:gosec // env var name, not a credential
 	webhookSecretKey  = "webhookUrl"
 )
@@ -83,8 +85,10 @@ func (s *lateSink) Submit(t signal.Trigger) {
 }
 
 // newProvider returns the LLM provider, or nil (agent disabled) when none is
-// configured or its API key is missing.
-func newProvider(name, model string) llm.Provider {
+// configured or its API key is missing. baseURL only applies to the openai
+// provider (empty means api.openai.com); its API key is optional because local
+// servers usually need none.
+func newProvider(name, model, baseURL string) llm.Provider {
 	switch name {
 	case providerNone:
 		return nil
@@ -95,6 +99,8 @@ func newProvider(name, model string) llm.Provider {
 			return nil
 		}
 		return anthropic.New(key, model)
+	case providerOpenAI:
+		return openai.New(os.Getenv(apiKeyEnv), model, openai.WithBaseURL(baseURL))
 	}
 	setupLog.Error(nil, "Unknown --llm-provider; agent disabled", "provider", name)
 	return nil
@@ -134,7 +140,7 @@ func main() {
 	var workers int
 	var dryRun bool
 	var defaultTimeToReady time.Duration
-	var llmProvider, llmModel, slackWebhookSecret string
+	var llmProvider, llmModel, llmBaseURL, slackWebhookSecret string
 	var agentWorkers, tokenBudgetPerHour int
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -160,8 +166,12 @@ func main() {
 	flag.DurationVar(&defaultTimeToReady, "default-time-to-ready", 60*time.Second,
 		"Time-to-ready assumed for a workload until enough pod startups have been observed.")
 	flag.StringVar(&llmProvider, "llm-provider", providerNone,
-		"LLM provider of the investigation agent: none or anthropic. "+
-			"The API key is read from the "+apiKeyEnv+" environment variable.")
+		"LLM provider of the investigation agent: none, anthropic or openai (any OpenAI-compatible "+
+			"/v1/chat/completions server with tool calling). "+
+			"The API key is read from the "+apiKeyEnv+" environment variable; it is optional for openai.")
+	flag.StringVar(&llmBaseURL, "llm-base-url", "",
+		"API base URL for --llm-provider=openai, for example http://ollama.ollama:11434/v1. "+
+			"Empty means https://api.openai.com/v1. Ignored by other providers.")
 	flag.StringVar(&llmModel, "llm-model", "claude-sonnet-5-5", "Model the investigation agent uses.")
 	flag.IntVar(&agentWorkers, "agent-workers", 4, "Number of parallel agent investigations.")
 	flag.IntVar(&tokenBudgetPerHour, "agent-token-budget-per-hour", 200000, "LLM tokens the agent may spend per hour.")
@@ -299,7 +309,8 @@ func main() {
 	runner := agent.NewRunner(mgr.GetClient(), mgr.GetAPIReader(), eng, store, recorder,
 		agent.RunnerOptions{
 			Workers: agentWorkers, TokenBudgetPerHour: tokenBudgetPerHour,
-			Provider: newProvider(llmProvider, llmModel), WebhookURL: webhookURL(mgr.GetAPIReader(), slackWebhookSecret),
+			Provider:   newProvider(llmProvider, llmModel, llmBaseURL),
+			WebhookURL: webhookURL(mgr.GetAPIReader(), slackWebhookSecret),
 		})
 	sink.r.Store(runner)
 	if err := mgr.Add(runner); err != nil {

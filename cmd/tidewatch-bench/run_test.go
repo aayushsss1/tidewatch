@@ -491,3 +491,51 @@ func TestResumeKeyIncludesModel(t *testing.T) {
 		t.Fatal("different models must not share a resume key")
 	}
 }
+
+func TestOpenAIFreeLocalRunNeedsNoCapOrKey(t *testing.T) {
+	mf := fixture(t, "")
+	var calls []plannedRun
+	rc := fakeRC(t, mf, &calls)
+	rc.Provider, rc.Model, rc.BaseURL = providerOpenAI, "qwen3:32b", "http://localhost:11434/v1"
+	rc.Configs = []string{cfgAgent}
+	if err := execute(context.Background(), rc, &bytes.Buffer{}); err != nil {
+		t.Fatalf("price 0 run: %v", err)
+	}
+	if len(calls) == 0 {
+		t.Fatal("no runs")
+	}
+	rows := readCSV(t, rc.Out)
+	if got := rows[1][col(rows, "model")]; got != "qwen3:32b" {
+		t.Errorf("model column = %q", got)
+	}
+	if got := rows[1][col(rows, "usd")]; got != "0.000000" {
+		t.Errorf("usd = %q", got)
+	}
+}
+
+func TestOpenAIPricedRunNeedsCapAndCountsSpend(t *testing.T) {
+	mf := fixture(t, "repeats: {tidewatch-agent: 5}\n")
+	var calls []plannedRun
+	rc := fakeRC(t, mf, &calls)
+	rc.Provider, rc.Model, rc.PriceIn, rc.PriceOut = providerOpenAI, "gpt-x", 1, 2
+	rc.Configs = []string{cfgAgent}
+	err := execute(context.Background(), rc, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "--max-usd") || len(calls) != 0 {
+		t.Fatalf("err = %v, calls = %d", err, len(calls))
+	}
+	// Each run: 1M x $1 + 0.2M x $2 = $1.40; the second would reach the $2 cap.
+	rc.MaxUSD = 2
+	if err := execute(context.Background(), rc, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("%d runs, want 1 before the cap", len(calls))
+	}
+	rows := readCSV(t, rc.Out)
+	if got := rows[1][col(rows, "usd")]; got != "1.400000" {
+		t.Errorf("usd = %q", got)
+	}
+	if got := rows[1][col(rows, "model")]; got != "gpt-x" {
+		t.Errorf("model column = %q", got)
+	}
+}

@@ -20,9 +20,10 @@ import (
 )
 
 const usage = `usage:
-  tidewatch-bench run --matrix <file> --out <dir> [--provider anthropic|scripted]
+  tidewatch-bench run --matrix <file> --out <dir> [--provider anthropic|openai|scripted]
         [--model claude-haiku-5-5] [--repeats N] [--only <glob>] [--config a,b]
         [--resume] [--max-usd X] [--guardrails matched|default|both]
+        [--base-url <url> --price-in X --price-out Y]   (openai provider; prices are USD per million tokens)
   tidewatch-bench kind-collect --out <results.csv> --config <name> --start <RFC3339> --end <RFC3339>
         [--prom http://localhost:9090] [--workloads frontend,api,worker] [--agent --model <m>]
   tidewatch-bench select-azure --top N --out <file> [--azure-dir <dir>]
