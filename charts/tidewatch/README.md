@@ -1,0 +1,75 @@
+# tidewatch Helm chart
+
+Installs the Tidewatch operator: CRDs (`TidePolicy`, `TideWorkload`, `TideEpisode`), RBAC, the manager Deployment and a secure metrics Service. It deploys the same objects as `make deploy` (`config/default`).
+
+## Install
+
+The chart is published to GHCR on release. After the first release:
+
+```sh
+helm install tidewatch oci://ghcr.io/aayushsss1/charts/tidewatch --version 0.1.0 \
+  -n tidewatch-system --create-namespace
+```
+
+Until then, install from a checkout of the repository:
+
+```sh
+helm install tidewatch ./charts/tidewatch -n tidewatch-system --create-namespace
+```
+
+CRDs live in `crds/`, so Helm installs them once and never upgrades or deletes them. Apply CRD changes yourself (`kubectl apply -f charts/tidewatch/crds`) on upgrade.
+
+Enable the LLM agent:
+
+```sh
+kubectl -n tidewatch-system create secret generic tidewatch-llm --from-literal=apiKey=<key>
+helm upgrade tidewatch ./charts/tidewatch -n tidewatch-system --set agent.provider=anthropic
+```
+
+## Values
+
+| Key | Default | Description |
+|---|---|---|
+| `image.repository` | `ghcr.io/aayushsss1/tidewatch` | Operator image. |
+| `image.tag` | `""` (chart appVersion) | Image tag. |
+| `image.pullPolicy` | `IfNotPresent` | Pull policy. |
+| `imagePullSecrets` | `[]` | Registry pull secrets. |
+| `nameOverride`, `fullnameOverride` | `""` | Resource name overrides. |
+| `serviceAccount.create` / `.name` / `.annotations` | `true` / `""` / `{}` | ServiceAccount settings. |
+| `replicaCount` | `1` | Replicas; more than 1 needs `leaderElection.enabled`. |
+| `leaderElection.enabled` | `true` | `--leader-elect` and its Role. |
+| `operator.workers` | `8` | `--workers`. |
+| `operator.dryRun` | `false` | `--dry-run`: never write the scale subresource. |
+| `operator.defaultTimeToReady` | `60s` | `--default-time-to-ready`. |
+| `operator.slackWebhookSecret` | `""` | `--slack-webhook-secret`: Secret with key `webhookUrl`. |
+| `agent.provider` | `none` | `--llm-provider` (`none` or `anthropic`). |
+| `agent.model` | `claude-sonnet-5-5` | `--llm-model`. |
+| `agent.workers` | `4` | `--agent-workers`. |
+| `agent.tokenBudgetPerHour` | `200000` | `--agent-token-budget-per-hour`. |
+| `llm.existingSecret` | `tidewatch-llm` | Secret read into `TIDEWATCH_LLM_API_KEY` (optional reference). |
+| `llm.key` | `apiKey` | Key within that Secret. |
+| `llm.baseURL` | `""` | `--llm-base-url`, rendered only when set. The operator image must support this flag. |
+| `metrics.enabled` | `true` | Serve metrics and render the Service. |
+| `metrics.port` | `8443` | Metrics port. |
+| `metrics.secure` | `true` | HTTPS with token auth (`--metrics-secure`). |
+| `metrics.enableHTTP2` | `false` | `--enable-http2`. |
+| `metrics.service.type` / `.annotations` | `ClusterIP` / `{}` | Metrics Service. |
+| `serviceMonitor.enabled` | `false` | Create a Prometheus Operator ServiceMonitor. |
+| `serviceMonitor.interval`, `.scrapeTimeout`, `.labels` | unset | ServiceMonitor tuning. |
+| `serviceMonitor.insecureSkipVerify` | `true` | Skip verification of the self-signed metrics cert. |
+| `rbac.createUserRoles` | `true` | metrics-reader and admin/editor/viewer ClusterRoles for the CRDs. |
+| `healthProbePort` | `8081` | Probe port. |
+| `resources` | 10m/64Mi requests, 500m/128Mi limits | Container resources. |
+| `podSecurityContext`, `securityContext` | restricted PSS | Same as `config/manager`. |
+| `nodeSelector`, `tolerations`, `affinity` | empty | Scheduling. |
+| `priorityClassName` | `""` | Pod priority class. |
+| `podAnnotations`, `podLabels` | `{}` | Extra pod metadata. |
+| `extraArgs`, `extraEnv` | `[]` | Extra container args and env entries. |
+
+## Metrics
+
+With the default secure metrics, scrapers authenticate with a ServiceAccount token. Bind the `<release>-metrics-reader` ClusterRole to the scraper's identity.
+
+## Development
+
+`make helm-sync` (alias `helm-crds`) copies `config/crd/bases` into `crds/` and `config/rbac/role.yaml` into `files/role.yaml` (run it after `make manifests`); CI fails if they differ. `make helm-lint` lints the chart.

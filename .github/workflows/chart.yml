@@ -1,0 +1,106 @@
+name: Helm Chart
+
+on:
+  push:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  lint:
+    permissions:
+      contents: read
+    name: Lint and validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Helm
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+          helm version
+
+      - name: Helm lint
+        run: |
+          helm lint charts/tidewatch
+          helm lint charts/tidewatch --set serviceMonitor.enabled=true --set llm.baseURL=http://llm.example
+
+      - name: Check chart CRDs and RBAC match config/
+        run: |
+          diff -ru config/crd/bases charts/tidewatch/crds || { echo "Run 'make helm-sync' and commit."; exit 1; }
+          diff -u config/rbac/role.yaml charts/tidewatch/files/role.yaml || { echo "Run 'make helm-sync' and commit."; exit 1; }
+
+      - name: Install kubeconform
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz -C /usr/local/bin kubeconform
+
+      - name: Validate rendered manifests
+        run: |
+          for extra in "" "--set serviceMonitor.enabled=true --set metrics.secure=false --set replicaCount=2"; do
+            helm template tidewatch charts/tidewatch -n tidewatch-system $extra | kubeconform -strict -summary -ignore-missing-schemas \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          done
+
+  install:
+    permissions:
+      contents: read
+    name: Install on kind
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install the latest version of kind
+        run: |
+          curl -Lo ./kind https://kind.sigs.k8s.io/dl/latest/kind-linux-amd64
+          chmod +x ./kind
+          sudo mv ./kind /usr/local/bin/kind
+
+      - name: Install Helm
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+          helm version
+
+      - name: Build the operator image
+        run: docker build -t tidewatch:chart-test .
+
+      - name: Create kind cluster and load the image
+        run: |
+          kind create cluster --name chart-test
+          kind load docker-image tidewatch:chart-test --name chart-test
+
+      - name: Helm install
+        run: |
+          helm install tidewatch charts/tidewatch -n tidewatch-system --create-namespace \
+            --set image.repository=tidewatch --set image.tag=chart-test --set image.pullPolicy=Never \
+            --wait --timeout 3m
+          kubectl -n tidewatch-system wait --for=condition=Available deploy/tidewatch --timeout=120s
+
+      - name: Check CRDs are established
+        run: |
+          for crd in tidepolicies tideworkloads tideepisodes; do
+            kubectl wait --for=condition=Established crd/$crd.tidewatch.dev --timeout=60s
+          done
+
+      - name: Apply a TidePolicy sample
+        run: |
+          kubectl apply -f config/samples/tidewatch_v1alpha1_tidepolicy.yaml
+          kubectl get tidepolicy tidepolicy-sample
+
+      - name: Helm uninstall
+        run: |
+          helm uninstall tidewatch -n tidewatch-system --wait
+          kubectl -n tidewatch-system get deploy tidewatch && exit 1 || true
+
+      - name: Dump cluster state on failure
+        if: failure()
+        run: |
+          kubectl get pods -A || true
+          kubectl -n tidewatch-system describe deploy/tidewatch || true
+          kubectl -n tidewatch-system logs deploy/tidewatch --tail=200 || true

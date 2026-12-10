@@ -47,6 +47,20 @@ help: ## Display this help.
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
 
+.PHONY: helm-sync
+helm-sync: ## Sync the CRDs and manager RBAC rules from config/ into the Helm chart.
+	rm -f charts/tidewatch/crds/*.yaml
+	cp config/crd/bases/*.yaml charts/tidewatch/crds/
+	mkdir -p charts/tidewatch/files
+	cp config/rbac/role.yaml charts/tidewatch/files/role.yaml
+
+.PHONY: helm-crds
+helm-crds: helm-sync ## Alias for helm-sync.
+
+.PHONY: helm-lint
+helm-lint: ## Lint the Helm chart.
+	helm lint charts/tidewatch
+
 .PHONY: generate
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
 	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt",year=$(YEAR) paths="./..."

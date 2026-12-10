@@ -1,0 +1,186 @@
+{{- $fullname := include "tidewatch.fullname" . }}
+{{- $sa := include "tidewatch.serviceAccountName" . }}
+{{- $roleDocs := regexSplit "(?m)^---$" (.Files.Get "files/role.yaml") -1 }}
+{{- $clusterRules := list }}
+{{- $nsRules := list }}
+{{- range $roleDocs }}
+{{- $d := fromYaml . }}
+{{- if eq (default "" $d.kind) "ClusterRole" }}{{ $clusterRules = $d.rules }}{{ end }}
+{{- if eq (default "" $d.kind) "Role" }}{{ $nsRules = $d.rules }}{{ end }}
+{{- end }}
+# Manager permissions: rules come from files/role.yaml, a byte copy of config/rbac/role.yaml (make helm-sync).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-manager-role
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+rules:
+{{- toYaml $clusterRules | nindent 0 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}-manager-rolebinding
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-manager-role
+subjects:
+- kind: ServiceAccount
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace }}
+---
+# Namespaced: read the Slack webhook Secret in the operator namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-manager-role
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+rules:
+{{- toYaml $nsRules | nindent 0 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-manager-secret-rolebinding
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-manager-role
+subjects:
+- kind: ServiceAccount
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace }}
+{{- if .Values.leaderElection.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-leader-election-role
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: [configmaps]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [""]
+  resources: [events]
+  verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-leader-election-rolebinding
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-leader-election-role
+subjects:
+- kind: ServiceAccount
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if and .Values.metrics.enabled .Values.metrics.secure }}
+---
+# Lets the manager validate bearer tokens on the secure metrics endpoint.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-metrics-auth-role
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+rules:
+- apiGroups: [authentication.k8s.io]
+  resources: [tokenreviews]
+  verbs: [create]
+- apiGroups: [authorization.k8s.io]
+  resources: [subjectaccessreviews]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}-metrics-auth-rolebinding
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-metrics-auth-role
+subjects:
+- kind: ServiceAccount
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if .Values.rbac.createUserRoles }}
+---
+# Grant this to the identity that scrapes /metrics (for example the Prometheus ServiceAccount).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-metrics-reader
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+rules:
+- nonResourceURLs: [/metrics]
+  verbs: [get]
+{{- range $res := list "tidepolicies" "tideworkloads" "tideepisodes" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-{{ $res }}-admin-role
+  labels:
+    {{- include "tidewatch.labels" $ | nindent 4 }}
+rules:
+- apiGroups: [tidewatch.dev]
+  resources: [{{ $res }}]
+  verbs: ["*"]
+- apiGroups: [tidewatch.dev]
+  resources: [{{ $res }}/status]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-{{ $res }}-editor-role
+  labels:
+    {{- include "tidewatch.labels" $ | nindent 4 }}
+rules:
+- apiGroups: [tidewatch.dev]
+  resources: [{{ $res }}]
+  verbs: [create, delete, get, list, patch, update, watch]
+- apiGroups: [tidewatch.dev]
+  resources: [{{ $res }}/status]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-{{ $res }}-viewer-role
+  labels:
+    {{- include "tidewatch.labels" $ | nindent 4 }}
+rules:
+- apiGroups: [tidewatch.dev]
+  resources: [{{ $res }}]
+  verbs: [get, list, watch]
+- apiGroups: [tidewatch.dev]
+  resources: [{{ $res }}/status]
+  verbs: [get]
+{{- end }}
+{{- end }}

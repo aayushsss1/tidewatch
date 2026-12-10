@@ -1,0 +1,30 @@
+Tidewatch {{ .Chart.AppVersion }} installed as "{{ .Release.Name }}" in namespace {{ .Release.Namespace }}.
+
+Check that the operator is running:
+
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "tidewatch.fullname" . }}
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "tidewatch.fullname" . }}
+  kubectl get crd | grep tidewatch.dev
+
+Create a TidePolicy (it selects Deployments and needs a Prometheus URL and a load query;
+start with mode: Shadow to only record decisions). A full example lives at
+https://github.com/aayushsss1/tidewatch/blob/main/config/samples/demo-policy.yaml
+
+  kubectl apply -f tidepolicy.yaml
+  kubectl get tidepolicies,tideworkloads -A
+{{- if .Values.metrics.enabled }}
+
+Metrics: Service {{ include "tidewatch.fullname" . }}-metrics-service, port {{ .Values.metrics.port }} ({{ ternary "HTTPS with bearer token auth" "plain HTTP" .Values.metrics.secure }}), path /metrics.
+{{- if .Values.metrics.secure }}
+The scraper needs the ClusterRole {{ include "tidewatch.fullname" . }}-metrics-reader (nonResourceURL /metrics).
+{{- end }}
+{{- if not .Values.serviceMonitor.enabled }}
+For Prometheus Operator, install with --set serviceMonitor.enabled=true.
+{{- end }}
+{{- end }}
+{{- if eq .Values.agent.provider "none" }}
+
+The LLM agent is disabled (agent.provider=none). To enable it, create the Secret and set agent.provider=anthropic:
+
+  kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.llm.existingSecret }} --from-literal={{ .Values.llm.key }}=<api-key>
+{{- end }}
