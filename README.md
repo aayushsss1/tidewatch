@@ -27,6 +27,17 @@ For the demo the operator serves `/metrics` over plain HTTP (`--metrics-secure=f
 
 Clean up with `make demo-down`. `make demo-e2e` runs the same demo and asserts the prescale, Act 1 only (it takes about 15 to 20 minutes).
 
+### Install with Helm
+
+To install only the operator (no demo) use the Helm chart. Until the first release publishes it to GHCR, install from the repository path:
+
+```sh
+helm install tidewatch ./charts/tidewatch -n tidewatch-system --create-namespace \
+  --set image.repository=<your-image> --set image.tag=<tag>
+```
+
+After a release: `helm install tidewatch oci://ghcr.io/aayushsss1/charts/tidewatch --version 0.1.0 -n tidewatch-system --create-namespace`. See [charts/tidewatch/README.md](charts/tidewatch/README.md) for all values. Run `make helm-crds` after `make manifests` to refresh the chart's CRDs.
+
 ## Agent (M2)
 
 The baseline is a deterministic forecast-driven scaler, and it keeps running whether or not the agent exists. The agent is an optional layer on top: an LLM that wakes only when something looks off, investigates with read-only tools, and proposes a *temporary override* of the baseline. It is off by default (`spec.agent.enabled: false`, and the operator starts with `--llm-provider=none`).

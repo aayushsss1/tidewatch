@@ -1,0 +1,111 @@
+# Default values for the Tidewatch operator chart.
+
+image:
+  repository: ghcr.io/aayushsss1/tidewatch
+  # Defaults to the chart appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# More than one replica requires leaderElection.enabled=true; only the leader reconciles.
+replicaCount: 1
+leaderElection:
+  enabled: true
+
+# Operator flags (see `/manager --help`).
+operator:
+  # --workers: parallel engine workers evaluating workloads.
+  workers: 8
+  # --dry-run: never write the scale subresource.
+  dryRun: false
+  # --default-time-to-ready: assumed pod time-to-ready until startups are observed.
+  defaultTimeToReady: 60s
+  # --slack-webhook-secret: Secret (same namespace, key "webhookUrl") holding the Slack webhook for Manual approval. Empty disables Slack.
+  slackWebhookSecret: ""
+
+agent:
+  # --llm-provider: "none" or "anthropic". The agent is disabled with "none".
+  provider: none
+  # --llm-model
+  model: claude-sonnet-5-5
+  # --agent-workers
+  workers: 4
+  # --agent-token-budget-per-hour
+  tokenBudgetPerHour: 200000
+
+llm:
+  # Secret holding the LLM API key, exposed as TIDEWATCH_LLM_API_KEY. The reference is optional,
+  # so the pod starts without the Secret (the agent stays disabled).
+  existingSecret: tidewatch-llm
+  key: apiKey
+  # Rendered as --llm-base-url only when non-empty. Requires an operator image that supports the flag.
+  baseURL: ""
+
+metrics:
+  # When false the metrics endpoint, Service and ServiceMonitor are not rendered (--metrics-bind-address=0).
+  enabled: true
+  port: 8443
+  # --metrics-secure: serve HTTPS and require a bearer token (TokenReview/SubjectAccessReview).
+  secure: true
+  # --enable-http2
+  enableHTTP2: false
+  service:
+    type: ClusterIP
+    annotations: {}
+
+serviceMonitor:
+  # Requires the Prometheus Operator CRDs.
+  enabled: false
+  interval: ""
+  scrapeTimeout: ""
+  labels: {}
+  # The self-signed serving cert is not verifiable by Prometheus; set false once you provide your own metrics cert.
+  insecureSkipVerify: true
+
+rbac:
+  # Aggregate-style admin/editor/viewer ClusterRoles for the Tidewatch CRDs and the metrics-reader role.
+  createUserRoles: true
+
+healthProbePort: 8081
+
+resources:
+  limits:
+    cpu: 500m
+    memory: 128Mi
+  requests:
+    cpu: 10m
+    memory: 64Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+terminationGracePeriodSeconds: 10
+
+podAnnotations: {}
+podLabels: {}
+
+# Extra container args, e.g. ["--zap-log-level=debug"].
+extraArgs: []
+# Extra container env entries (full EnvVar objects).
+extraEnv: []
