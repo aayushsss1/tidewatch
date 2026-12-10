@@ -62,6 +62,16 @@ printf '%s' "$KEY" | kubectl create secret generic tidewatch-llm -n tidewatch-sy
 
 The key is read from the `TIDEWATCH_LLM_API_KEY` environment variable, which `config/manager/manager.yaml` maps from Secret `tidewatch-llm`, key `apiKey`. Without a key the agent stays disabled.
 
+### Other providers (OpenAI-compatible)
+
+`--llm-provider=openai` talks to any server that implements `/v1/chat/completions` with function calling: OpenAI, vLLM, Ollama, LM Studio, OpenRouter. Point it at the server with `--llm-base-url` (default `https://api.openai.com/v1`). The `TIDEWATCH_LLM_API_KEY` key is sent as a bearer token when set and is optional, since local servers usually need none. For example, with Ollama running in the cluster:
+
+```sh
+--llm-provider=openai --llm-base-url=http://ollama.ollama:11434/v1 --llm-model=qwen3:32b
+```
+
+The model must support tool calling, and small models may fail to call tools reliably; a turn without a valid tool call ends the investigation with no proposal. The benchmark accepts the same servers: `tidewatch-bench run --provider openai --base-url http://localhost:11434/v1 --model qwen3:32b`. A local server costs nothing, so no `--max-usd` is needed; for a paid endpoint pass `--price-in` and `--price-out` (USD per million tokens) together with `--max-usd`.
+
 ### Manual vs Auto
 
 - **Manual** (default): a proposal waits in `status.pendingApprovals` until a human approves or rejects it, or it expires after `approvalTimeout` (default 10m). Nothing changes meanwhile.
