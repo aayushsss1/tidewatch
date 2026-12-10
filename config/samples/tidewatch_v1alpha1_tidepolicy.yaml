@@ -6,4 +6,18 @@ metadata:
     app.kubernetes.io/managed-by: kustomize
   name: tidepolicy-sample
 spec:
-  # TODO(user): Add fields here
+  mode: Shadow
+  prometheus:
+    url: http://prometheus.monitoring.svc:9090
+  selector:
+    namespaces: [default]
+    kinds:
+      - { apiVersion: apps/v1, kind: Deployment }
+  load:
+    defaultProfile: http
+    profiles:
+      http:
+        query: sum(rate(http_requests_total{namespace="{{ .Namespace }}",app="{{ .Name }}"}[1m]))
+        targetPerReplica: "50"
+  guardrails:
+    maxReplicas: 10

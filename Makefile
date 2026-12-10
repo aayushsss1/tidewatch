@@ -47,10 +47,15 @@ help: ## Display this help.
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
 
-.PHONY: helm-crds
-helm-crds: ## Sync the CRDs from config/crd/bases into the Helm chart.
+.PHONY: helm-sync
+helm-sync: ## Sync the CRDs and manager RBAC rules from config/ into the Helm chart.
 	rm -f charts/tidewatch/crds/*.yaml
 	cp config/crd/bases/*.yaml charts/tidewatch/crds/
+	mkdir -p charts/tidewatch/files
+	cp config/rbac/role.yaml charts/tidewatch/files/role.yaml
+
+.PHONY: helm-crds
+helm-crds: helm-sync ## Alias for helm-sync.
 
 .PHONY: helm-lint
 helm-lint: ## Lint the Helm chart.

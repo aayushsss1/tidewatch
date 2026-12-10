@@ -72,4 +72,4 @@ With the default secure metrics, scrapers authenticate with a ServiceAccount tok
 
 ## Development
 
-`make helm-crds` copies `config/crd/bases` into `crds/` (run it after `make manifests`); CI fails if they differ. `make helm-lint` lints the chart. The manager ClusterRole in `templates/rbac.yaml` mirrors `config/rbac/role.yaml`; update both when kubebuilder RBAC markers change.
+`make helm-sync` (alias `helm-crds`) copies `config/crd/bases` into `crds/` and `config/rbac/role.yaml` into `files/role.yaml` (run it after `make manifests`); CI fails if they differ. `make helm-lint` lints the chart.

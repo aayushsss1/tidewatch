@@ -28,8 +28,10 @@ jobs:
           helm lint charts/tidewatch
           helm lint charts/tidewatch --set serviceMonitor.enabled=true --set llm.baseURL=http://llm.example
 
-      - name: Check chart CRDs match config/crd/bases
-        run: diff -ru config/crd/bases charts/tidewatch/crds || { echo "Run 'make helm-crds' and commit."; exit 1; }
+      - name: Check chart CRDs and RBAC match config/
+        run: |
+          diff -ru config/crd/bases charts/tidewatch/crds || { echo "Run 'make helm-sync' and commit."; exit 1; }
+          diff -u config/rbac/role.yaml charts/tidewatch/files/role.yaml || { echo "Run 'make helm-sync' and commit."; exit 1; }
 
       - name: Install kubeconform
         run: |
@@ -88,8 +90,8 @@ jobs:
 
       - name: Apply a TidePolicy sample
         run: |
-          kubectl apply -f config/samples/demo-policy.yaml
-          kubectl -n tidewatch-system get tidepolicy shop
+          kubectl apply -f config/samples/tidewatch_v1alpha1_tidepolicy.yaml
+          kubectl get tidepolicy tidepolicy-sample
 
       - name: Helm uninstall
         run: |

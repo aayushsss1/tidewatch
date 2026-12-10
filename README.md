@@ -36,7 +36,7 @@ helm install tidewatch ./charts/tidewatch -n tidewatch-system --create-namespace
   --set image.repository=<your-image> --set image.tag=<tag>
 ```
 
-After a release: `helm install tidewatch oci://ghcr.io/aayushsss1/charts/tidewatch --version 0.1.0 -n tidewatch-system --create-namespace`. See [charts/tidewatch/README.md](charts/tidewatch/README.md) for all values. Run `make helm-crds` after `make manifests` to refresh the chart's CRDs.
+After a release: `helm install tidewatch oci://ghcr.io/aayushsss1/charts/tidewatch --version 0.1.0 -n tidewatch-system --create-namespace`. See [charts/tidewatch/README.md](charts/tidewatch/README.md) for all values. Run `make helm-sync` after `make manifests` to refresh the chart's CRDs.
 
 ## Agent (M2)
 
