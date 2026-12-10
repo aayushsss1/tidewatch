@@ -218,12 +218,148 @@ def safety(runs: pd.DataFrame) -> dict:
             "skipped_steps": int(runs["skipped_steps"].sum())}
 
 
+# ---------- statistical tests ----------
+
+STAT_METRICS = ["breach_min", "underprov_rm", "overprov_rm"]
+BOOT_RESAMPLES, BOOT_SEED, MIN_POWERED_N = 10_000, 20240601, 6
+# (a, b): a - b. The first two are the agent comparisons the report already makes.
+STAT_PAIRS = [(AGENT, BASE), (AGENT, REGEX), (BASE, HPA), (BASE, KEDA_P), (REGEX, KEDA_C)]
+
+
+def bootstrap_ci(d, n_resamples=BOOT_RESAMPLES, seed=BOOT_SEED, alpha=0.05):
+    """Percentile bootstrap CI of the mean of d (resampling pairs with replacement)."""
+    d = np.asarray(d, dtype=float)
+    rng = np.random.default_rng(seed)
+    means = d[rng.integers(0, len(d), size=(n_resamples, len(d)))].mean(axis=1)
+    lo, hi = np.percentile(means, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+    return float(lo), float(hi)
+
+
+def cliffs_delta(x, y):
+    """P(x > y) - P(x < y) over all (x_i, y_j) pairs, in [-1, 1]."""
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    gt = (x[:, None] > y[None, :]).sum()
+    lt = (x[:, None] < y[None, :]).sum()
+    return float(gt - lt) / (len(x) * len(y))
+
+
+def cliffs_label(delta):
+    a = abs(delta)
+    return "negligible" if a < 0.147 else "small" if a < 0.33 else "medium" if a < 0.474 else "large"
+
+
+def holm(pvals):
+    """Holm-Bonferroni adjusted p-values (step-down, monotone, capped at 1), in input order."""
+    p = np.asarray(pvals, dtype=float)
+    order = np.argsort(p)
+    adj = np.empty(len(p))
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, (len(p) - rank) * p[i])
+        adj[i] = min(running, 1.0)
+    return [float(x) for x in adj]
+
+
+def wilcoxon_p(d):
+    """Two-sided paired Wilcoxon signed-rank p (zsplit zeros). All-zero differences give p=1."""
+    from scipy.stats import wilcoxon
+    d = np.asarray(d, dtype=float)
+    if not np.any(d != 0):
+        return 1.0
+    return float(wilcoxon(d, zero_method="zsplit", alternative="two-sided").pvalue)
+
+
+def friedman_ranks(matrix):
+    """Friedman test on an (n blocks x k treatments) matrix; lower value = better = rank 1.
+
+    Returns (chi2, p, mean_ranks); ties get average ranks.
+    """
+    from scipy.stats import friedmanchisquare, rankdata
+    m = np.asarray(matrix, dtype=float)
+    ranks = np.apply_along_axis(rankdata, 1, m)
+    chi2, p = friedmanchisquare(*m.T)
+    return float(chi2), float(p), [float(r) for r in ranks.mean(axis=0)]
+
+
+def nemenyi_cd(k, n, alpha=0.05):
+    """Nemenyi critical difference of mean ranks: q_alpha(k, inf) / sqrt(2) * sqrt(k(k+1) / (6n))."""
+    from scipy.stats import studentized_range
+    q = studentized_range.ppf(1 - alpha, k, np.inf)
+    return float(q / np.sqrt(2) * np.sqrt(k * (k + 1) / (6.0 * n)))
+
+
+def scenario_values(runs: pd.DataFrame, profile: str) -> pd.DataFrame:
+    """Median over repeats per (scenario, seed, config): one value per scenario, so repeats of the
+    agent are not counted as independent pairs."""
+    v = view(runs, profile)
+    return v.groupby(["scenario", "seed", "config"])[STAT_METRICS].median().reset_index()
+
+
+def stat_comparisons(runs: pd.DataFrame, profile: str) -> list:
+    sv = scenario_values(runs, profile)
+    present = set(sv["config"])
+    out = []
+    for a, b in STAT_PAIRS:
+        if a not in present or b not in present:
+            continue
+        m = sv[sv["config"] == a].merge(sv[sv["config"] == b], on=["scenario", "seed"], suffixes=("_a", "_b"))
+        if m.empty:
+            continue
+        for met in STAT_METRICS:
+            x, y = m[met + "_a"].to_numpy(), m[met + "_b"].to_numpy()
+            d = x - y
+            lo, hi = bootstrap_ci(d)
+            cd = cliffs_delta(x, y)
+            out.append({"a": a, "b": b, "metric": met, "n": int(len(d)),
+                        "mean_diff": float(d.mean()), "median_diff": float(np.median(d)),
+                        "ci_lo": lo, "ci_hi": hi, "p": wilcoxon_p(d), "no_difference": bool(not np.any(d != 0)),
+                        "cliffs_delta": cd, "cliffs_label": cliffs_label(cd),
+                        "underpowered": bool(len(d) < MIN_POWERED_N)})
+    for c, padj in zip(out, holm([c["p"] for c in out])):
+        c["p_holm"] = padj
+    return out
+
+
+def friedman_section(runs: pd.DataFrame, profile: str):
+    """Friedman test on scenario-level breach_min across configs sharing the same scenarios.
+
+    Configs covering few scenarios (keda-cron runs only some) are dropped, least coverage first, until
+    the shared scenario set holds at least half the scenarios of the best-covered config.
+    """
+    sv = scenario_values(runs, profile)
+    wide = sv.pivot(index=["scenario", "seed"], columns="config", values="breach_min")
+    cfgs = [c for c in CONFIGS if c in wide.columns]
+    target = max(wide[c].notna().sum() for c in cfgs) / 2 if cfgs else 0
+    dropped = []
+    while len(cfgs) >= 3:
+        common = wide[cfgs].dropna()
+        if len(common) >= max(target, 2):
+            break
+        worst = min(cfgs, key=lambda c: wide[c].notna().sum())
+        cfgs.remove(worst)
+        dropped.append(worst)
+    if len(cfgs) < 3:
+        return None
+    common = wide[cfgs].dropna()
+    if len(common) < 2:
+        return None
+    chi2, p, ranks = friedman_ranks(common.to_numpy())
+    return {"configs": cfgs, "excluded": [c for c in CONFIGS if c in wide.columns and c not in cfgs],
+            "n": int(len(common)), "k": len(cfgs), "chi2": chi2, "p": p,
+            "mean_ranks": dict(zip(cfgs, ranks)), "nemenyi_cd": nemenyi_cd(len(cfgs), len(common)),
+            "underpowered": bool(len(common) < MIN_POWERED_N)}
+
+
+def stats_section(runs: pd.DataFrame, profile: str) -> dict:
+    return {"comparisons": stat_comparisons(runs, profile), "friedman": friedman_section(runs, profile)}
+
+
 def build(runs: pd.DataFrame) -> dict:
     has_agent = bool((runs["config"] == AGENT).any())
     res = {"has_agent": has_agent, "safety": safety(runs), "profiles": {}}
     for p in profiles(runs):
         pr = {"headline": headline(runs, p), "control": control_section(runs, p), "b": b_section(runs, p),
-              "paired": {}}
+              "paired": {}, "stats": stats_section(runs, p)}
         if has_agent:
             for other in (BASE, REGEX):
                 m = paired(runs, AGENT, other, p)
@@ -326,6 +462,44 @@ def family_table(runs: pd.DataFrame, p: str) -> list:
     return [md_table(["family"] + list(tab.columns), [[f] + [num(x) for x in tab.loc[f]] for f in tab.index]), ""]
 
 
+def fmt_p(p, under, no_diff=False):
+    if no_diff:
+        return "1 (no difference)"
+    t = "<0.0001" if p < 1e-4 else f"{p:.4f}"
+    return t + (" (underpowered (n<6))" if under else "")
+
+
+def stats_md(st: dict) -> list:
+    L = ["### Statistical tests", "",
+         "Scenario-level values (median over repeats per scenario and seed), paired by scenario. Difference is "
+         "first minus second. CI is a percentile bootstrap (10,000 resamples) of the mean difference. p is a "
+         "two-sided paired Wilcoxon signed-rank test; Holm p adjusts across all comparisons and metrics in this "
+         "profile. Cliff's delta: negative means the first config has lower values.", ""]
+    if not st["comparisons"]:
+        L += ["No comparisons available.", ""]
+    else:
+        L += [md_table(["comparison", "metric", "n", "mean diff", "median diff", "95% CI (mean)", "p (Wilcoxon)",
+                        "p (Holm)", "Cliff's delta"],
+                       [[f"{c['a']} - {c['b']}", c["metric"], c["n"], num(c["mean_diff"], 2), num(c["median_diff"], 2),
+                         f"[{num(c['ci_lo'], 2)}, {num(c['ci_hi'], 2)}]",
+                         fmt_p(c["p"], c["underpowered"], c["no_difference"]),
+                         fmt_p(c["p_holm"], c["underpowered"], c["no_difference"]),
+                         f"{c['cliffs_delta']:.2f} ({c['cliffs_label']})"] for c in st["comparisons"]]), ""]
+    f = st["friedman"]
+    if f is None:
+        L += ["Friedman test: not enough configs sharing the same scenarios.", ""]
+    else:
+        L += [f"Friedman test on breach_min across {f['k']} configs and {f['n']} shared scenarios: "
+              f"chi2 = {f['chi2']:.2f}, p = {fmt_p(f['p'], f['underpowered'])}. "
+              f"Nemenyi critical difference (alpha 0.05) = {f['nemenyi_cd']:.2f} mean ranks; configs whose mean "
+              "ranks differ by more than this differ significantly. Rank 1 is best (fewest breach-minutes).", ""]
+        if f["excluded"]:
+            L += [f"Excluded for lack of shared scenarios: {', '.join(f['excluded'])}.", ""]
+        L += [md_table(["config", "mean rank"], [[c, f"{r:.2f}"] for c, r in sorted(f["mean_ranks"].items(),
+                                                                                    key=lambda kv: kv[1])]), ""]
+    return L
+
+
 def render(runs: pd.DataFrame, res: dict, figs: dict, title: str) -> str:
     L = [f"# Benchmark summary: {title}", ""]
     L += ["## Breach-minutes per family (median over repeats)", ""]
@@ -402,6 +576,7 @@ def render(runs: pd.DataFrame, res: dict, figs: dict, title: str) -> str:
                             for b in pr["b"]]), ""]
         else:
             L += ["No B-scenario rows.", ""]
+        L += stats_md(pr["stats"])
         L += ["### Figures", ""] + [f"![{cap}]({fn})" for fn, cap in figs.get(p, [])] + [""]
     return "\n".join(L)
 
