@@ -1,7 +1,7 @@
 # Build the manager binary
 # Override BASE_IMAGE to build from another registry, e.g. docker.io/library/golang:1.26
 ARG BASE_IMAGE=golang:1.26
-FROM ${BASE_IMAGE} AS builder
+FROM --platform=${BUILDPLATFORM} ${BASE_IMAGE} AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
@@ -17,6 +17,8 @@ RUN go mod download
 COPY . .
 
 # Build
+# The builder runs on the build host (--platform=${BUILDPLATFORM}) and cross-compiles for
+# TARGETOS/TARGETARCH, so multi-arch images do not compile under QEMU emulation.
 # the GOARCH has no default value to allow the binary to be built according to the host where the command
 # was called. For example, if we call make docker-build in a local env which has the Apple Silicon M1 SO
 # the docker BUILDPLATFORM arg will be linux/arm64 when for Apple x86 it will be linux/amd64. Therefore,
