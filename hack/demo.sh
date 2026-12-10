@@ -33,9 +33,20 @@ for tool in kind helm kubectl docker python3 go make; do
   command -v "$tool" >/dev/null 2>&1 || { echo "missing required tool: $tool" >&2; exit 1; }
 done
 
+# `make deploy` rewrites config/manager/kustomization.yaml; put it back on exit if it was clean.
+KUSTOMIZATION=config/manager/kustomization.yaml
+KUSTOMIZATION_WAS_CLEAN=""
+if git diff --quiet -- "$KUSTOMIZATION" 2>/dev/null; then KUSTOMIZATION_WAS_CLEAN=1; fi
+restore_kustomization() {
+  if [ -n "$KUSTOMIZATION_WAS_CLEAN" ] && ! git diff --quiet -- "$KUSTOMIZATION" 2>/dev/null; then
+    git checkout -- "$KUSTOMIZATION"
+  fi
+}
+
 PF_PID=""
 cleanup() {
   if [ -n "$PF_PID" ]; then kill "$PF_PID" >/dev/null 2>&1 || true; fi
+  restore_kustomization
 }
 trap cleanup EXIT
 
