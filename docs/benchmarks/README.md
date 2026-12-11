@@ -291,6 +291,23 @@ best-covered config, and the dropped configs are listed.
 the JSON): with fewer than six pairs a two-sided Wilcoxon test cannot reach p < 0.05 even when every difference has the same sign.
 Treat them as descriptive.
 
+### Replay figure
+
+`tidewatch-bench run --timeline` (off by default) writes one CSV per run and workload to
+`<out>/timelines/<scenario>__<config>__<guardrails>__r<repeat>__<workload>.csv` (guardrails `n/a` is
+written `n-a`), one row per step: `t` (the end of the step; `load_rps` is the load over `(t - step, t]`),
+`load_rps`, `needed_replicas`, `ready_replicas`, `desired_replicas`, `baseline_desired` (Tidewatch
+configs; empty otherwise), `override_floor` (empty when no override is active), `capacity_rps` (ready
+replicas x pod capacity) and `breach` (1 when load exceeds capacity, so the column sums to `breach_min`).
+`scripts/bench/replay.py` renders one scenario's timelines as small multiples, one panel per config.
+`make bench-replay SCENARIO=<name>` runs the free configs (`hpa`, `keda-prometheus`, `keda-cron`,
+`tidewatch-baseline`, `regex-rule`, `oracle`, no agent, matched guardrails) on the scenario and writes
+`docs/benchmarks/figures/replay-<scenario>.png`; it needs the Azure cache.
+
+![How each free config tracked the w1-cascade-4x-slow surge on the frontend workload](figures/replay-w1-cascade-4x-slow.png)
+
+*One scenario, step by step: `w1-cascade-4x-slow` (4x surge at 08:00 UTC, 180s pod startup, matched guardrails, frontend workload; the ops note is published at 07:30). The grey line is offered load and the coloured step line is each config's ready capacity; red shading marks breach minutes. HPA and KEDA-Prometheus add capacity only after the load rises and breach for about six minutes; `tidewatch-baseline` raises capacity a little at about 07:36 on its forecast but still breaches for five; `keda-cron` and `regex-rule` add capacity before the surge (about 07:47 and 07:56) and do not breach, `keda-cron` at the cost of holding a large surplus until 09:30. The oracle is the upper bound: it adds just enough capacity, just in time. There is no agent in this figure; the `tidewatch-agent` config can be added with an API key or a local model.*
+
 ## Reproducing
 
 All commands run from the repository root. The simulator needs envtest binaries; the make
