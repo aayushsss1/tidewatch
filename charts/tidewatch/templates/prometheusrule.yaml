@@ -83,4 +83,15 @@ spec:
         summary: LLM provider circuit breaker is open
         description: The circuit breaker for provider {{ "{{ $labels.provider }}" }} has been open for {{ $t.agentCircuitFor }}. The agent cannot investigate; baseline forecasting continues.
         runbook_url: {{ .Values.prometheusRule.runbookBaseURL }}#tidewatchagentcircuitopen
+    - alert: TidewatchLLMErrors
+      expr: |-
+        sum by (provider) (rate(tidewatch_llm_requests_total{outcome="error"}[10m]))
+        / sum by (provider) (rate(tidewatch_llm_requests_total[10m])) > {{ $t.llmErrorRatio }}
+      for: {{ $t.llmErrorsFor }}
+      labels:
+        severity: warning
+      annotations:
+        summary: LLM provider {{ "{{ $labels.provider }}" }} requests are failing
+        description: More than {{ mulf $t.llmErrorRatio 100 }}% of LLM requests to {{ "{{ $labels.provider }}" }} failed for {{ $t.llmErrorsFor }}. The agent cannot investigate; baseline forecasting continues.
+        runbook_url: {{ .Values.prometheusRule.runbookBaseURL }}#tidewatchllmerrors
 {{- end }}

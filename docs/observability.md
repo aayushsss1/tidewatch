@@ -23,21 +23,23 @@ The dashboard (uid `tidewatch`) has a `datasource` variable and multi-select `na
 | Row | Panel | Metrics |
 | --- | --- | --- |
 | Overview | Workloads managed | `tidewatch_desired_replicas` |
+| Overview | Pending approvals | `tidewatch_agent_pending_approvals` |
 | Overview | Active overrides | `tidewatch_overrides_active` |
 | Overview | Investigations (24h), Tokens (1h), Token budget remaining | `tidewatch_agent_investigations_total`, `tidewatch_agent_tokens_total`, `tidewatch_agent_budget_remaining` |
 | Overview | Engine errors (1h) | `controller_runtime_reconcile_errors_total` |
-| Per workload | Forecast with bands | `tidewatch_forecast{bound="point\|lower\|upper"}` |
+| Per workload | Observed load vs forecast with bands | `tidewatch_observed_load`, `tidewatch_forecast{bound="point\|lower\|upper"}` |
 | Per workload | Capacity ratio (1.0 line) | `tidewatch_capacity_ratio` |
 | Per workload | Ready vs desired vs baseline-only replicas | `kube_deployment_status_replicas_ready` (kube-state-metrics), `tidewatch_desired_replicas`, `tidewatch_baseline_only_replicas` |
-| Per workload | Override lift | `tidewatch_desired_replicas - tidewatch_baseline_only_replicas`; non-zero spans are override windows |
-| Per workload | Decisions by source and verdict, Active overrides | `tidewatch_decisions_total`, `tidewatch_overrides_active` |
+| Per workload | Override windows (state timeline), override floor | `tidewatch_override_active`, `tidewatch_override_replicas`, `tidewatch_baseline_only_replicas` |
+| Per workload | Decisions by source and verdict | `tidewatch_decisions_total` |
 | Forecast quality | sMAPE by model and lead; override outcomes | `tidewatch_forecast_error`, `tidewatch_decision_outcome_total` |
 | Agent | Investigations by trigger and result, tool calls | `tidewatch_agent_investigations_total`, `tidewatch_agent_tool_calls_total` |
 | Agent | Tokens by direction, latency p50/p95 | `tidewatch_agent_tokens_total`, `tidewatch_agent_latency_seconds` |
+| Agent | LLM requests by outcome, LLM latency p50/p95 | `tidewatch_llm_requests_total`, `tidewatch_llm_request_duration_seconds` |
 | Agent | Budget skips, circuit breaker, queue, dropped triggers, storm | `tidewatch_agent_investigations_total{result="skipped_budget_exhausted"}`, `tidewatch_agent_circuit_open`, `tidewatch_agent_queue_depth`, `tidewatch_agent_triggers_dropped_total`, `tidewatch_agent_storm` |
 | Operator health | Reconciles and errors, workqueue depth and wait, step duration | `controller_runtime_reconcile_total`, `controller_runtime_reconcile_errors_total`, `workqueue_depth`, `workqueue_queue_duration_seconds`, `tidewatch_step_duration_seconds` |
 
-Limits: the operator does not export the observed load, so the forecast panel shows the forecast and its bands only (the capacity ratio is load against capacity). It does not export pending approvals or per-override windows either. The ready-replicas series is joined by the `<deployment>-deploy` workload naming, so it covers Deployment targets only.
+Limits: the ready-replicas series is joined by the `<deployment>-deploy` workload naming, so it covers Deployment targets only.
 
 ## Metrics
 
@@ -51,7 +53,14 @@ Limits: the operator does not export the observed load, so the forecast panel sh
 | `tidewatch_decisions_total` | counter | `source` (baseline, agent), `verdict` (applied, clamped, shadow, held, rejected, ...), `namespace`, `workload` | One increment per engine decision. |
 | `tidewatch_decision_outcome_total` | counter | `outcome` (timely, late, unneeded) | Scored agent overrides. |
 | `tidewatch_step_duration_seconds` | histogram | `namespace`, `workload` | Time to evaluate one workload in a tick. |
-| `tidewatch_overrides_active` | gauge | none | Overrides whose window covers now. |
+| `tidewatch_observed_load` | gauge | `namespace`, `workload` | Load the engine read from Prometheus at its last evaluation, same units as `tidewatch_forecast`. |
+| `tidewatch_override_active` | gauge | `namespace`, `workload` | 1 while an agent override covers now. Overrides come only from the agent (an approved proposal is still an agent override), so there is no `source` label. |
+| `tidewatch_override_replicas` | gauge | `namespace`, `workload` | Replica floor of the active override, 0 when none. |
+| `tidewatch_override_expiry_timestamp_seconds` | gauge | `namespace`, `workload` | Unix time the active override ends, 0 when none. |
+| `tidewatch_agent_pending_approvals` | gauge | `namespace`, `workload` | Manual-mode proposals awaiting approval (`sum by (namespace)` for a namespace total). |
+| `tidewatch_overrides_active` | gauge | none | Overrides whose window covers now, cluster-wide. |
+| `tidewatch_llm_requests_total` | counter | `provider`, `model`, `outcome` (ok, error) | LLM provider requests, recorded for every provider. |
+| `tidewatch_llm_request_duration_seconds` | histogram | `provider`, `model` | Wall time of one LLM provider request. |
 | `tidewatch_agent_investigations_total` | counter | `trigger`, `result` | Investigations; skips appear as `result="skipped_*"` (for example `skipped_budget_exhausted`). |
 | `tidewatch_agent_tool_calls_total` | counter | `tool` | Agent tool calls. |
 | `tidewatch_agent_tokens_total` | counter | `provider`, `direction` (input, output) | LLM tokens used. |
@@ -91,6 +100,10 @@ Runbook: inspect the reasons on the TideWorkload status; typical causes are fail
 ### TidewatchAgentBudgetExhausted
 Warning. Investigations were skipped because the hourly token budget ran out.
 Runbook: raise `agent.tokenBudgetPerHour`, reduce noisy triggers, or accept baseline-only operation until the hour rolls over.
+
+### TidewatchLLMErrors
+Warning. More than half of LLM requests to a provider failed for 15m (`prometheusRule.thresholds.llmErrorRatio`, `llmErrorsFor`).
+Runbook: check the provider status page, the API key Secret and quota, `--llm-base-url` and egress; look at operator logs for the provider error. Baseline forecasting is unaffected.
 
 ### TidewatchAgentCircuitOpen
 Warning. The LLM provider circuit breaker has been open for 10m, so the agent cannot investigate; baseline forecasting continues.

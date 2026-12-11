@@ -2,6 +2,7 @@ package engine
 
 import (
 	"sync"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -44,6 +45,27 @@ var (
 		Buckets: prometheus.DefBuckets,
 	}, wlLabels)
 
+	observedLoadGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "tidewatch_observed_load",
+		Help: "Load the engine read from Prometheus at its last evaluation, in the units of the load query (same as tidewatch_forecast).",
+	}, wlLabels)
+	overrideActiveGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "tidewatch_override_active",
+		Help: "1 while an agent override covers now for the workload, else 0.",
+	}, wlLabels)
+	overrideReplicasGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "tidewatch_override_replicas",
+		Help: "Replica floor of the active override (0 when none).",
+	}, wlLabels)
+	overrideExpiryGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "tidewatch_override_expiry_timestamp_seconds",
+		Help: "Unix time the active override ends (0 when none).",
+	}, wlLabels)
+	pendingApprovalsGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "tidewatch_agent_pending_approvals",
+		Help: "Manual-mode proposals awaiting approval, per workload (sum by namespace for a namespace total).",
+	}, wlLabels)
+
 	registerOnce sync.Once
 )
 
@@ -52,6 +74,7 @@ func registerMetrics() {
 		ctrlmetrics.Registry.MustRegister(
 			forecastGauge, forecastErrorGauge, capacityRatioGauge,
 			desiredReplicasGauge, decisionsTotal, stepDuration, baselineOnlyGauge, outcomeTotal,
+			observedLoadGauge, overrideActiveGauge, overrideReplicasGauge, overrideExpiryGauge, pendingApprovalsGauge,
 		)
 	})
 }
@@ -66,4 +89,21 @@ func forgetMetrics(namespace, workload string) {
 	decisionsTotal.DeletePartialMatch(m)
 	stepDuration.DeletePartialMatch(m)
 	baselineOnlyGauge.DeletePartialMatch(m)
+	observedLoadGauge.DeletePartialMatch(m)
+	overrideActiveGauge.DeletePartialMatch(m)
+	overrideReplicasGauge.DeletePartialMatch(m)
+	overrideExpiryGauge.DeletePartialMatch(m)
+	pendingApprovalsGauge.DeletePartialMatch(m)
+}
+
+// recordOverrideMetrics publishes the override state of one workload.
+func recordOverrideMetrics(ns, name string, replicas int32, end time.Time, active bool, pending int) {
+	a, r, x := 0.0, 0.0, 0.0
+	if active {
+		a, r, x = 1, float64(replicas), float64(end.Unix())
+	}
+	overrideActiveGauge.WithLabelValues(ns, name).Set(a)
+	overrideReplicasGauge.WithLabelValues(ns, name).Set(r)
+	overrideExpiryGauge.WithLabelValues(ns, name).Set(x)
+	pendingApprovalsGauge.WithLabelValues(ns, name).Set(float64(pending))
 }
