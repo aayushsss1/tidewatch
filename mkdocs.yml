@@ -1,0 +1,41 @@
+site_name: Tidewatch
+site_description: Predictive autoscaler for Kubernetes with an optional lift-only LLM agent
+repo_url: https://github.com/aayushsss1/tidewatch
+docs_dir: docs
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+# Docs link to files outside docs/ (chart README, CHANGELOG, source paths). Those links
+# are valid on GitHub but are not part of the site, so they are not build errors.
+validation:
+  omitted_files: info
+  absolute_links: info
+  unrecognized_links: info
+  anchors: warn
+
+nav:
+  - Home: README.md
+  - Getting started: getting-started.md
+  - Concepts: concepts.md
+  - Configuration: configuration.md
+  - The agent: agent.md
+  - Observability: observability.md
+  - Troubleshooting: troubleshooting.md
+  - FAQ: faq.md
+  - Benchmarks: benchmarks/README.md
