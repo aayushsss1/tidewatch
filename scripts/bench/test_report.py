@@ -259,10 +259,32 @@ def test_lead_time_table_and_json(tmp_path):
     md = (out / "summary.md").read_text()
     matched = md.split("## Guardrails profile: matched", 1)[1].split("## Guardrails profile: default")[0]
     assert "### Prescale lead time" in matched and "Override lead time" in matched
-    row = next(l for l in matched.splitlines() if l.startswith("| flash-5x |") and "(1/2)" in l)
+    row = next(l for l in matched.splitlines() if l.startswith("| flash-5x |") and "(1/2, never 1)" in l)
     assert "-120" in row and "600" in row
     res = json.loads((out / "summary.json").read_text())
     p = res["profiles"]["matched"]["prescale"]
     assert {r["config"] for r in p} >= {"hpa", "tidewatch-agent"} and all("prescale_median" in r or r["n_prescale"] == 0 for r in p)
     # the rest of the report is untouched
     assert "Paired deltas" in md and "Statistical tests" in md
+
+
+def test_never_count_and_ablation_pairs(tmp_path):
+    runs = report.load(with_lead_columns(tmp_path))
+    rows = {(r["config"], r["family"]): r for r in report.lead_time_rows(runs, "matched")}
+    assert rows[("hpa", "flash-5x")]["n_never_prescale"] == 1
+    assert rows[("tidewatch-agent", "flash-5x")]["n_never_prescale"] == 0
+    # an ablation-only CSV still builds the agent sections without failing
+    df = pd.read_csv(CSV, keep_default_na=False)
+    abl = df[df.config == "tidewatch-agent"].copy()
+    abl["config"] = "tidewatch-agent-no-notes"
+    p = tmp_path / "abl.csv"
+    pd.concat([df[df.config != "tidewatch-agent"], abl]).to_csv(p, index=False)
+    res = report.build(report.load(p))
+    assert res["has_agent"] is True
+    pairs = {(c["a"], c["b"]) for c in res["profiles"]["matched"]["stats"]["comparisons"]}
+    assert ("tidewatch-agent-no-notes", "tidewatch-agent") not in pairs  # no full agent in this CSV
+    full = pd.concat([df, abl])
+    full.to_csv(p, index=False)
+    res = report.build(report.load(p))
+    pairs = {(c["a"], c["b"]) for c in res["profiles"]["matched"]["stats"]["comparisons"]}
+    assert ("tidewatch-agent-no-notes", "tidewatch-agent") in pairs

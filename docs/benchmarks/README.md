@@ -111,7 +111,7 @@ view only: the world (engine, recorded episodes, the policy's notes) is unchange
 |---|---|
 | `tidewatch-agent-no-notes` | The `get_ops_notes` tool. Also every `ContextDue` trigger, because that trigger carries the note's text and is derived from the note's time and multiplier: keeping it would hand the agent the event ("something is due at 08:00, x5") through the back door. The agent is woken only by forecast-breach, anomaly, model-disagreement, workload-change and over-provisioning signals. So this ablation removes both the note's content and the early, note-driven wake-up; it asks "what is the agent worth without any note?", not "what is the note's text worth once the agent is already awake?". |
 | `tidewatch-agent-no-track-records` | Each model's recent accuracy (`smape`, `coverage`) in `get_forecast` and `compare_forecasts`. The forecasts, peaks and intervals remain; the `compare_forecasts` description drops the "sMAPE/coverage" wording. The agent's own `get_decision_history` stays. |
-| `tidewatch-agent-no-memory` | The `find_similar_episodes` tool. Episodes are still recorded; nothing reads them. `get_decision_history` stays (it is the workload's own override log, not an episode). |
+| `tidewatch-agent-no-memory` | The `find_similar_episodes` tool, and the `episodeRefs` field of `propose_scaling`. Episodes are still recorded; nothing reads them. `get_decision_history` stays (it is the workload's own override log, not an episode). |
 | `tidewatch-agent-no-grouping` | Cross-workload incidents. A workload's triggers never join another workload's incident (no 3-minute window, no lagged correlation, no storm mode), so a cascade becomes one investigation per workload, each seeing only itself: `get_related_workloads` is empty and a proposal cannot name another workload. |
 
 Unit tests (`internal/agent/ablations_test.go`, `pkg/tools`) assert that each ablation removes exactly
@@ -155,31 +155,39 @@ cascade-4x-slow families plus the two B scenarios, 26 scenarios; configs `tidewa
 
 `--guardrails none` combines with any matrix: run the same configs under `none` and `matched` to see
 what the guardrails buy (the profile is part of the pairing key, so the two profiles stay separate in
-the report). The report lists the ablation configs next to the others, and the paired and statistical
-comparisons that name `tidewatch-agent` are unchanged.
+the report). The report lists the ablation configs next to the others, and its statistical tests add each
+ablation minus `tidewatch-agent` (breach, under- and over-provisioning), next to the existing comparisons.
 
 ### Lead time
 
 Two per-workload columns are appended to `results.csv` (older CSVs without them still load in the
 report; a `--resume` of an old CSV is refused because its header differs, so start a new `--out`):
 
-- `prescale_lead_s`: event start minus the first time, within `[event start - 2h, end of the event's
-  hold]`, at which ready replicas x pod capacity covered the event's peak offered load (the highest load
-  in `[start, end of hold]`). Positive means capacity was ready early, negative that it arrived after the
-  event began, and it is capped at 7200 (capacity already there 2 hours ahead). Empty when capacity never
+- `prescale_lead_s`: event start minus the time from which ready replicas x pod capacity covered the
+  event's peak offered load (the highest load in `[start, end of hold]`) continuously up to the event
+  start, looking back at most 2 hours. A config that held capacity, shrank and scaled up again late is
+  not credited for the early stretch. If capacity was not there at the event start, it is the first time
+  before the end of the hold that it was, so the value is negative. Positive means capacity was ready
+  early. It is capped at 7200 (capacity already there 2 hours ahead), or at the first accounted sample
+  when the event is less than 2 hours into the run. Empty when capacity never
   arrived before the hold ended, and for scenarios or workloads with no event (the control scenarios).
   It is measured for every config, controllers included. It reads the ready series, so it includes pod
   startup: an agent that decides on time but starts pods late scores late.
-- `override_lead_s`: event start minus the earliest start of an override that overlaps the event window
-  (`start < end of hold` and `end > event start`), from the overrides the harness saw in the override
+- `override_lead_s`: event start minus the earliest start of an override that is in force at the event
+  start (`start <= event start < end`; it is never negative), from the overrides the harness saw in the override
   store each step (first start seen, latest end seen). Empty for configs that make no overrides, and when
-  none covers the event. A negative value means the first covering override started after the event had.
+  none covers the event start. It is measured from the override's scheduled start, not from when it was
+  proposed, and does not check how far the floor is above the baseline.
 
 If a scenario has several events only the first is measured. A cascade workload's event is the first
 event shifted by its lag. The report adds a "Prescale lead time" table per profile (median and IQR by
 config and family, with how many rows had the metric defined) and an "Override lead time" table when any
-override exists, and includes both in `summary.json` (`profiles.<name>.prescale`). The kind collector
-leaves both columns empty.
+override exists, and includes both in `summary.json` (`profiles.<name>.prescale`). The medians cover rows where the metric
+is defined; the count of rows where capacity never arrived ("never k"; the worst outcome) is printed next
+to each cell and stored as `n_never_prescale`, so a config that is more often late cannot hide behind a
+better median. The kind collector leaves both columns empty. Because the columns come before the kind
+collector's `env`, `p95_ms` and `p99_ms`, `kind-collect` refuses to append to a kind `results.csv` written
+before this change; use a new `--out`.
 
 ### Pairing and common random numbers
 

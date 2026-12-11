@@ -247,6 +247,7 @@ def lead_time_rows(runs: pd.DataFrame, profile: str) -> list:
             for col, key in (("prescale_lead_s", "prescale"), ("override_lead_s", "override")):
                 x = g[col].dropna().to_numpy(dtype=float)
                 row["n_" + key] = int(len(x))
+                row["n_never_" + key] = int(len(g) - len(x))  # rows where it is undefined
                 if len(x):
                     row[key + "_median"] = float(np.median(x))
                     row[key + "_iqr"] = iqr(x)
@@ -264,7 +265,8 @@ def safety(runs: pd.DataFrame) -> dict:
 STAT_METRICS = ["breach_min", "underprov_rm", "overprov_rm"]
 BOOT_RESAMPLES, BOOT_SEED, MIN_POWERED_N = 10_000, 20240601, 6
 # (a, b): a - b. The first two are the agent comparisons the report already makes.
-STAT_PAIRS = [(AGENT, BASE), (AGENT, REGEX), (BASE, HPA), (BASE, KEDA_P), (REGEX, KEDA_C)]
+STAT_PAIRS = [(AGENT, BASE), (AGENT, REGEX), (BASE, HPA), (BASE, KEDA_P), (REGEX, KEDA_C)] + [
+    (a, AGENT) for a in ABLATIONS]  # ablation minus the full agent: what removing an input costs
 
 
 def bootstrap_ci(d, n_resamples=BOOT_RESAMPLES, seed=BOOT_SEED, alpha=0.05):
@@ -396,12 +398,13 @@ def stats_section(runs: pd.DataFrame, profile: str) -> dict:
 
 
 def build(runs: pd.DataFrame) -> dict:
-    has_agent = bool((runs["config"] == AGENT).any())
+    has_agent = bool(runs["config"].isin(AGENT_CONFIGS).any())
+    has_full = bool((runs["config"] == AGENT).any())
     res = {"has_agent": has_agent, "safety": safety(runs), "profiles": {}}
     for p in profiles(runs):
         pr = {"headline": headline(runs, p), "control": control_section(runs, p), "b": b_section(runs, p),
               "paired": {}, "stats": stats_section(runs, p), "prescale": lead_time_rows(runs, p)}
-        if has_agent:
+        if has_full:
             for other in (BASE, REGEX):
                 m = paired(runs, AGENT, other, p)
                 w = paired_workloads(runs, AGENT, other, p)
@@ -555,22 +558,28 @@ def lead_time_md(rows: list) -> list:
             cells = []
             for c in cfgs:
                 r = by.get((c, f))
-                if r is None or not r["n_" + key]:
-                    cells.append("-" if r is None else f"- (0/{r['n_rows']})")
+                if r is None:
+                    cells.append("-")
+                    continue
+                never = f", never {r['n_never_' + key]}" if r["n_never_" + key] else ""
+                if not r["n_" + key]:
+                    cells.append(f"- (0/{r['n_rows']}{never})")
                 else:
                     lo, hi = r[key + "_iqr"]
-                    cells.append(f"{num(r[key + '_median'])} [{num(lo)} to {num(hi)}] ({r['n_' + key]}/{r['n_rows']})")
+                    cells.append(f"{num(r[key + '_median'])} [{num(lo)} to {num(hi)}] "
+                                 f"({r['n_' + key]}/{r['n_rows']}{never})")
             body.append([f] + cells)
         return md_table(["family"] + cfgs, body)
 
     L = ["### Prescale lead time", "",
          "Seconds by which ready capacity covered the first event's peak load before the event started "
-         "(positive: early; negative: late; capped at 7200 for capacity already there 2 hours ahead). "
-         "Median [IQR] over run x workload rows; (n/N) counts rows where it is defined (capacity arrived before "
-         "the event's hold ended) out of all rows.", "", table("prescale"), ""]
+         "(positive: early; negative: late; capped at 7200 for capacity already there 2 hours ahead, or at the "
+         "run's first sample when the event is less than 2 hours into the run). Median [IQR] is over the rows "
+         "where it is defined only; (n/N, never k) counts those rows out of all rows, and k is the number of rows "
+         "where capacity never arrived before the event's hold ended (the worst outcome, not in the median).", "", table("prescale"), ""]
     if any(r["n_override"] for r in rows):
-        L += ["Override lead time: seconds between the first override that overlaps the event and the event "
-              "start (configs with overrides only).", "", table("override"), ""]
+        L += ["Override lead time: seconds between the start of the earliest override in force at the event start "
+              "and the event start (configs with overrides only; k counts rows with no such override).", "", table("override"), ""]
     return L
 
 
@@ -666,7 +675,7 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     res = build(runs)
     for p in res["profiles"]:
-        if res["has_agent"]:
+        if (runs["config"] == AGENT).any():
             for other in (BASE, REGEX):
                 paired(runs, AGENT, other, p).to_csv(out / f"paired_{other}_{p}.csv", index=False)
     figs = {p: figures(runs, p, out) for p in res["profiles"]}

@@ -115,7 +115,8 @@ func TestComputeLead_OverrideLead(t *testing.T) {
 		{"earliest covering one wins", []Span{{at(170), at(200)}, {at(150), at(185)}}, 30 * time.Minute, true},
 		{"ended before the event", []Span{{at(100), at(179)}}, 0, false},
 		{"ended exactly at the event start", []Span{{at(100), at(180)}}, 0, false},
-		{"starts during the event is negative", []Span{{at(190), at(230)}}, -10 * time.Minute, true},
+		{"starts during the event does not cover its start", []Span{{at(190), at(230)}}, 0, false},
+		{"starts exactly at the event start", []Span{{at(180), at(230)}}, 0, true},
 		{"starts after the hold", []Span{{at(212), at(230)}}, 0, false},
 		{"a non-covering early one is skipped", []Span{{at(100), at(120)}, {at(175), at(220)}}, 5 * time.Minute, true},
 	}
@@ -152,5 +153,41 @@ func TestEventWindow(t *testing.T) {
 	}
 	if _, _, ok := eventWindow(&scenario.Scenario{Epoch: leadT0}, lead, true); ok {
 		t.Error("a scenario without events has no window")
+	}
+}
+
+func TestComputeLead_ShrunkThenLateScaleUpIsNotCredited(t *testing.T) {
+	// 20 pods from the start of the window, 4 from minute 90, back to 10 at minute 183 (3 minutes
+	// after the event start). The early stretch must not count: the lead is -3 minutes.
+	start := leadT0.Add(180 * time.Minute)
+	ready := make([]int32, 240)
+	for i := range ready {
+		switch {
+		case i < 90:
+			ready[i] = 20
+		case i < 183:
+			ready[i] = 4
+		default:
+			ready[i] = 10
+		}
+	}
+	load := func(i int) float64 {
+		if i >= 182 && i <= 212 {
+			return 100
+		}
+		return 10
+	}
+	lt := ComputeLead(series(leadT0, ready, load), 10, start, start.Add(32*time.Minute), nil)
+	if !lt.HasPrescale || lt.Prescale != -3*time.Minute {
+		t.Errorf("prescale = %v (has %v), want -3m", lt.Prescale, lt.HasPrescale)
+	}
+	// Covered, a dip of one minute, covered again from minute 170: the lead is 10 minutes.
+	for i := range ready {
+		ready[i] = 10
+	}
+	ready[169] = 2
+	lt = ComputeLead(series(leadT0, ready, load), 10, start, start.Add(32*time.Minute), nil)
+	if lt.Prescale != 10*time.Minute {
+		t.Errorf("after a dip: prescale = %v, want 10m", lt.Prescale)
 	}
 }

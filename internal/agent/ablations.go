@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"slices"
 
 	"github.com/aayushsss1/tidewatch/internal/signal"
@@ -23,7 +24,7 @@ type Ablations struct {
 	// NoTrackRecords drops each model's recent accuracy (sMAPE and interval coverage)
 	// from the forecast tools. The forecasts themselves remain.
 	NoTrackRecords bool
-	// NoMemory removes the find_similar_episodes tool. Episodes are still recorded.
+	// NoMemory removes the find_similar_episodes tool and the episodeRefs field of propose_scaling. Episodes are still recorded.
 	NoMemory bool
 	// NoGrouping investigates every workload's incident alone: triggers of different
 	// workloads never join one incident (no time window, no lagged correlation, no storm
@@ -47,8 +48,39 @@ func (a Ablations) filterTools(ts []llm.Tool) []llm.Tool {
 	if !a.NoNotes && !a.NoMemory {
 		return ts
 	}
-	return slices.DeleteFunc(slices.Clone(ts), func(t llm.Tool) bool {
+	out := slices.DeleteFunc(slices.Clone(ts), func(t llm.Tool) bool {
 		n := t.Def().Name
 		return (a.NoNotes && n == toolOpsNotes) || (a.NoMemory && n == toolSimilarEps)
 	})
+	if a.NoMemory { // the model cannot cite episodes it cannot see
+		for i, t := range out {
+			if t.Def().Name == toolPropose {
+				out[i] = withoutProperty{Tool: t, prop: "episodeRefs"}
+			}
+		}
+	}
+	return out
+}
+
+const toolPropose = "propose_scaling"
+
+// withoutProperty is a tool whose advertised input schema lacks one top-level property.
+type withoutProperty struct {
+	llm.Tool
+	prop string
+}
+
+func (w withoutProperty) Def() llm.ToolDef {
+	d := w.Tool.Def()
+	var sch map[string]any
+	if json.Unmarshal(d.InputSchema, &sch) != nil {
+		return d
+	}
+	if props, ok := sch["properties"].(map[string]any); ok {
+		delete(props, w.prop)
+	}
+	if b, err := json.Marshal(sch); err == nil {
+		d.InputSchema = b
+	}
+	return d
 }

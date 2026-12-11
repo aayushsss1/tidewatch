@@ -1,12 +1,15 @@
 package agent
 
 import (
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	clocktesting "k8s.io/utils/clock/testing"
 
 	v1 "github.com/aayushsss1/tidewatch/api/v1alpha1"
@@ -40,11 +43,11 @@ func TestAblations_FilterToolsRemovesExactlyOneInput(t *testing.T) {
 		abl  Ablations
 		drop []string
 	}{
-		{"zero value", Ablations{}, nil},
-		{"no notes", Ablations{NoNotes: true}, []string{"get_ops_notes"}},
+		{nZero, Ablations{}, nil},
+		{nNoNotes, Ablations{NoNotes: true}, []string{"get_ops_notes"}},
 		{"no memory", Ablations{NoMemory: true}, []string{"find_similar_episodes"}},
 		{"no track records", Ablations{NoTrackRecords: true}, nil}, // handled in the tools, not removed
-		{"no grouping", Ablations{NoGrouping: true}, nil},          // handled in the manager
+		{nNoGrouping, Ablations{NoGrouping: true}, nil},            // handled in the manager
 	} {
 		got := toolNames(c.abl.filterTools(all))
 		if want := without(full, c.drop...); !slices.Equal(got, want) {
@@ -95,7 +98,7 @@ func TestManager_NoGroupingKeepsWorkloadsApart(t *testing.T) {
 		wantMembers int
 	}{
 		{"production groups within the window", Options{}, true, 2},
-		{"no grouping", Options{NoGrouping: true}, false, 1},
+		{nNoGrouping, Options{NoGrouping: true}, false, 1},
 	} {
 		m := NewManager(clk, NewCorrelator(src, clk), c.o)
 		a, _ := m.Add(trig("shop", "a", clk.Now()))
@@ -125,51 +128,169 @@ func TestManager_NoGroupingDisablesStorm(t *testing.T) {
 	}
 }
 
-func TestInvestigator_AblationsChangeOnlyTheirInput(t *testing.T) {
-	f := newFixture(t, v1.ModeActive, "Auto", "frontend-abl")
+func TestAblations_NoMemoryDropsEpisodeRefsFromProposeSchema(t *testing.T) {
+	schemaOf := func(ts []llm.Tool) string {
+		for _, x := range ts {
+			if x.Def().Name == "propose_scaling" {
+				return string(x.Def().InputSchema)
+			}
+		}
+		t.Fatal("no propose_scaling")
+		return ""
+	}
+	all := tools.For(nil, tools.Scope{})
+	full, abl := schemaOf(all), schemaOf(Ablations{NoMemory: true}.filterTools(all))
+	if !strings.Contains(full, "episodeRefs") || strings.Contains(abl, "episodeRefs") {
+		t.Errorf("episodeRefs: production %v, ablated %v", strings.Contains(full, "episodeRefs"), strings.Contains(abl, "episodeRefs"))
+	}
+	if schemaOf(Ablations{NoNotes: true}.filterTools(all)) != full {
+		t.Error("only NoMemory may change the propose_scaling schema")
+	}
+	if !strings.Contains(schemaOf(all), "episodeRefs") {
+		t.Error("filterTools must not modify its input")
+	}
+}
+
+const (
+	nZero       = "zero value"
+	nNoNotes    = "no notes"
+	nNoGrouping = "no grouping"
+	kWorkload   = "workload"
+)
+
+const noteMarker = "MARKERX flash sale 08:00 UTC expect ~5x"
+
+func (f *fixture) ablatedRunner(a Ablations) *Runner {
+	o := RunnerOptions{Workers: 1, Clock: f.clk, Provider: f.prov, Ablations: a}
+	return NewRunner(f.c, f.c, f.eng, f.store, record.NewFakeRecorder(50), o)
+}
+
+func (f *fixture) trig(name string, typ signal.Type, detail string) signal.Trigger {
+	tr := f.trigger(name, typ, f.clk.Now())
+	tr.Detail = detail
+	return tr
+}
+
+// requestText is everything the model was sent in call i: the system prompt, every message and the tool definitions.
+func requestText(t *testing.T, req llm.TurnRequest) string {
+	t.Helper()
+	b, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func toolsOf(req llm.TurnRequest) []string {
+	out := make([]string, len(req.Tools))
+	for i, d := range req.Tools {
+		out[i] = d.Name
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Through the real path (Submit, RunOnce, queue, Investigate), a note-driven trigger reaches the
+// model only when notes are not ablated; every other ablation leaves it, and the tool list, intact
+// except for the one input it removes.
+func TestRunner_AblationsEndToEnd(t *testing.T) {
 	base := toolNames(tools.For(nil, tools.Scope{}))
-	incident := func() *Incident {
-		inc := f.incident("frontend-abl")
-		inc.Members[f.uids["frontend-abl"]].Triggers = append(inc.Members[f.uids["frontend-abl"]].Triggers,
-			signal.Trigger{Type: signal.ContextDue, Detail: "NOTE-TEXT-MARKER"})
-		return inc
-	}
-	run := func(a Ablations) llm.TurnRequest {
-		f.prov.Calls = nil
-		f.iv.Ablations = a
-		f.iv.Breaker = NewBreaker(5, 2*time.Minute, f.clk)
+	var zeroBrief string
+	for _, c := range []struct {
+		name      string
+		abl       Ablations
+		wantTools []string
+		wantNote  bool
+	}{
+		{nZero, Ablations{}, base, true},
+		{nNoNotes, Ablations{NoNotes: true}, without(base, "get_ops_notes"), false},
+		{"no memory", Ablations{NoMemory: true}, without(base, "find_similar_episodes"), true},
+		{"no track records", Ablations{NoTrackRecords: true}, base, true},
+		{nNoGrouping, Ablations{NoGrouping: true}, base, true},
+	} {
+		f := newFixture(t, v1.ModeActive, "Auto", "frontend-e2e-"+strings.ReplaceAll(c.name, " ", "-"))
+		w := "frontend-e2e-" + strings.ReplaceAll(c.name, " ", "-")
+		f.cleanEpisodes()
+		r := f.ablatedRunner(c.abl)
 		f.script("no_action", map[string]any{kReason: "x", kConf: 0.9}, 100)
-		f.prov.Turns = f.prov.Turns[len(f.prov.Turns)-1:]
-		f.iv.Investigate(f.ctx, incident(), f.deadline())
+		r.Submit(f.trig(w, signal.ContextDue, noteMarker))
+		r.Submit(f.trig(w, signal.ForecastBreach, "breach in 5m"))
+		r.RunOnce(f.ctx)
+		if r.queue.Len() != 1 {
+			t.Fatalf("%s: queue = %d, want 1", c.name, r.queue.Len())
+		}
+		r.work(t)
 		if len(f.prov.Calls) == 0 {
-			t.Fatal("provider not called")
+			t.Fatalf("%s: provider not called", c.name)
 		}
-		return f.prov.Calls[0]
-	}
-	names := func(r llm.TurnRequest) []string {
-		out := make([]string, len(r.Tools))
-		for i, d := range r.Tools {
-			out[i] = d.Name
+		req := f.prov.Calls[0]
+		if got := toolsOf(req); !slices.Equal(got, c.wantTools) {
+			t.Errorf("%s: tools = %v, want %v", c.name, got, c.wantTools)
 		}
-		slices.Sort(out)
-		return out
+		all := requestText(t, req)
+		if has := strings.Contains(all, "MARKERX"); has != c.wantNote {
+			t.Errorf("%s: note text reaches the model = %v, want %v", c.name, has, c.wantNote)
+		}
+		if has := strings.Contains(all, "ContextDue"); has != c.wantNote {
+			t.Errorf("%s: ContextDue reaches the model = %v, want %v", c.name, has, c.wantNote)
+		}
+		if c.name != nNoNotes && strings.Contains(all, "08:00 UTC") != true {
+			t.Errorf("%s: brief lost the note trigger", c.name)
+		}
+		if c.name == nZero {
+			zeroBrief = strings.ReplaceAll(req.Messages[0].Text, w, "W")
+		}
+		if c.wantNote && c.name != nZero {
+			// the brief is identical to production's apart from the workload name and incident id
+			got := strings.ReplaceAll(req.Messages[0].Text, w, "W")
+			strip := func(s string) string { return s[strings.Index(s, "\n- "):] }
+			if strip(got) != strip(zeroBrief) {
+				t.Errorf("%s: brief differs from production:\n%s\n%s", c.name, got, zeroBrief)
+			}
+		}
 	}
-	zero := run(Ablations{})
-	if !slices.Equal(names(zero), base) {
-		t.Errorf("zero value tools = %v, want %v", names(zero), base)
+}
+
+func TestRunner_NoNotesOpensNoIncidentForANoteAlone(t *testing.T) {
+	for _, noNotes := range []bool{false, true} {
+		w := fmt.Sprintf("frontend-solo-%v", noNotes)
+		f := newFixture(t, v1.ModeActive, "Auto", w)
+		r := f.ablatedRunner(Ablations{NoNotes: noNotes})
+		r.Submit(f.trig(w, signal.ContextDue, noteMarker))
+		r.RunOnce(f.ctx)
+		if got, want := r.queue.Len(), map[bool]int{false: 1, true: 0}[noNotes]; got != want {
+			t.Errorf("NoNotes=%v: queue = %d, want %d", noNotes, got, want)
+		}
+		if noNotes && len(r.mgr.incs) != 0 {
+			t.Errorf("NoNotes: %d incidents opened for a note alone", len(r.mgr.incs))
+		}
 	}
-	if !strings.Contains(zero.Messages[0].Text, "ContextDue(NOTE-TEXT-MARKER)") {
-		t.Errorf("zero value brief lost the note trigger: %s", zero.Messages[0].Text)
-	}
-	if got := names(run(Ablations{NoNotes: true})); !slices.Equal(got, without(base, "get_ops_notes")) {
-		t.Errorf("NoNotes tools = %v", got)
-	}
-	if got := names(run(Ablations{NoMemory: true})); !slices.Equal(got, without(base, "find_similar_episodes")) {
-		t.Errorf("NoMemory tools = %v", got)
-	}
-	for _, a := range []Ablations{{NoTrackRecords: true}, {NoGrouping: true}} {
-		if got := names(run(a)); !slices.Equal(got, base) {
-			t.Errorf("%+v changed the tool list: %v", a, got)
+}
+
+// NoTrackRecords through the real source.Forecasts: compare_forecasts and get_forecast outputs
+// carry no smape/coverage, and production's still do.
+func TestInvestigator_NoTrackRecordsThroughRealSource(t *testing.T) {
+	for _, omit := range []bool{false, true} {
+		w := fmt.Sprintf("frontend-trk-%v", omit)
+		f := newFixture(t, v1.ModeActive, "Auto", w)
+		f.iv.Ablations = Ablations{NoTrackRecords: omit}
+		f.script("compare_forecasts", map[string]any{kWorkload: w}, 100)
+		f.script("get_forecast", map[string]any{kWorkload: w}, 100)
+		f.script("no_action", map[string]any{kReason: "x", kConf: 0.9}, 100)
+		f.iv.Investigate(f.ctx, f.incident(w), f.deadline())
+		if len(f.prov.Calls) != 3 {
+			t.Fatalf("omit=%v: %d calls, want 3", omit, len(f.prov.Calls))
+		}
+		last := requestText(t, f.prov.Calls[2])
+		if !strings.Contains(last, "compare_forecasts") || !strings.Contains(last, `\"models\"`) {
+			t.Fatalf("omit=%v: forecast tools returned no models: %s", omit, last)
+		}
+		has := strings.Contains(last, "smape") && strings.Contains(last, "coverage")
+		if has == omit || (omit && (strings.Contains(last, "smape") || strings.Contains(last, "coverage"))) {
+			t.Errorf("omit=%v: track record present = %v", omit, has)
+		}
+		if strings.Contains(last, `\"peak\"`) == false {
+			t.Errorf("omit=%v: forecast peak missing", omit)
 		}
 	}
 }
