@@ -65,6 +65,7 @@ type runConfig struct {
 	Configs                            []string
 	Repeats                            int
 	Resume                             bool
+	Timeline                           bool // write <out>/timelines/*.csv, one per run x workload
 	MaxUSD                             float64
 	Guardrails                         string
 	BaseURL                            string  // openai provider: API root (empty = api.openai.com)
@@ -88,6 +89,7 @@ func runCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	fs.IntVar(&rc.Repeats, "repeats", 0, "override the agent config's repeat count")
 	fs.StringVar(&rc.Only, "only", "", "run only scenarios matching this glob (scenario ID or ID/config)")
 	fs.StringVar(&cfgs, "config", "", "run only these configs (comma separated)")
+	fs.BoolVar(&rc.Timeline, "timeline", false, "write per-step timeline CSVs to <out>/timelines")
 	fs.BoolVar(&rc.Resume, "resume", false, "skip runs already present in results.csv")
 	fs.Float64Var(&rc.MaxUSD, "max-usd", 0, "stop before a run once the estimated spend exceeds this (0 = no limit)")
 	fs.StringVar(&rc.BaseURL, "base-url", "", "API base URL for --provider openai, e.g. http://localhost:11434/v1")
@@ -160,7 +162,7 @@ func (rc *runConfig) harnessExec(prov llm.Provider) executor {
 		if err != nil {
 			return harness.Result{}, err
 		}
-		return e.Run(ctx, sc, p.Repeat, harness.Options{TranscriptDir: td, Seed: seed})
+		return e.Run(ctx, sc, p.Repeat, harness.Options{TranscriptDir: td, Seed: seed, Timeline: rc.Timeline})
 	}
 }
 
@@ -229,6 +231,7 @@ func execute(ctx context.Context, rc runConfig, stdout io.Writer) error {
 	if exec == nil {
 		exec = rc.harnessExec(prov)
 	}
+	exec = rc.withTimelines(exec)
 
 	var (
 		cur                *scenario.Scenario

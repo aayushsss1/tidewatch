@@ -152,6 +152,17 @@ type Options struct {
 	EnvtestAssets string     // envtest binaries; default $KUBEBUILDER_ASSETS or <repo>/bin/k8s/*
 	Controller    Controller // when set, Tidewatch is NOT run and the controller drives the cluster
 	Seed          int64      // startup-delay seed; default the scenario's
+	// Timeline makes a Tidewatch run record, per step, the engine's baseline desired replicas
+	// and the active override floor in Result.Timeline. It changes no metric.
+	Timeline bool
+}
+
+// StepExtra is what a Tidewatch run knows about one accounted step beyond the cluster's
+// Sample: the engine's desired replicas without overrides, and the highest active override
+// floor (0 when none). It is keyed in Result.Timeline by the Sample's T, the end of the step.
+type StepExtra struct {
+	BaselineDesired int32
+	OverrideFloor   int32
 }
 
 // Result is the outcome of one run.
@@ -180,6 +191,10 @@ type Result struct {
 	// Lead holds each workload's lead-time metrics for the scenario's first event (see
 	// ComputeLead); a workload the event does not reach has no entry.
 	Lead map[string]LeadTimes
+	// Timeline holds, for each workload, the StepExtra of every step the engine evaluated,
+	// keyed by the step's end (cluster.Sample.T). Only set with Options.Timeline, and only for
+	// Tidewatch configs (controller baselines have no baseline desired).
+	Timeline map[string]map[time.Time]StepExtra
 }
 
 var (
@@ -311,6 +326,10 @@ func Run(ctx context.Context, sc *scenario.Scenario, cfg Config, repeat int, opt
 		})
 	}
 
+	if opts.Timeline && opts.Controller == nil {
+		r.timeline = map[string]map[time.Time]StepExtra{}
+		res.Timeline = r.timeline
+	}
 	var err error
 	if opts.Controller != nil {
 		err = r.loopController(ctx, opts.Controller)
@@ -349,6 +368,8 @@ type run struct {
 	// spans are the override windows seen in the store, by workload name then override ID:
 	// the first start seen and the latest end seen.
 	spans map[string]map[string]Span
+	// timeline is Result.Timeline under construction; nil unless Options.Timeline.
+	timeline map[string]map[time.Time]StepExtra
 }
 
 // recordSpans notes every override in the store, to measure override lead times.
@@ -369,6 +390,30 @@ func (r *run) recordSpans(store *overrides.Store, uids map[string]types.UID) {
 			sp.End = o.End.Time
 			r.spans[w][o.ID] = sp
 		}
+	}
+}
+
+// recordTimeline stores the step that began at t: each evaluated workload's baseline
+// desired replicas and the highest override floor active at t.
+func (r *run) recordTimeline(
+	store *overrides.Store, uids map[string]types.UID, evaluated map[string]v1.TideWorkload, t time.Time,
+) {
+	if r.timeline == nil {
+		return
+	}
+	end := t.Add(r.sc.Step)
+	for w, tw := range evaluated {
+		ex := StepExtra{BaselineDesired: tw.Status.BaselineReplicas}
+		ovs, _, _ := store.Snapshot(uids[w])
+		for _, o := range ovs {
+			if !t.Before(o.Start.Time) && t.Before(o.End.Time) {
+				ex.OverrideFloor = max(ex.OverrideFloor, o.MinReplicas)
+			}
+		}
+		if r.timeline[w] == nil {
+			r.timeline[w] = map[time.Time]StepExtra{}
+		}
+		r.timeline[w][end] = ex
 	}
 }
 
@@ -654,6 +699,7 @@ func (r *run) runTidewatch(ctx context.Context, opts Options, repeat int) error 
 			runner.RunPending(ctx)
 		}
 		r.recordSpans(store, uids)
+		r.recordTimeline(store, uids, evaluated, t)
 		// 4+5. Advance one step and account the slot; then account the agent's lift.
 		r.advance(t)
 		r.accountLift(evaluated)

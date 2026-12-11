@@ -277,3 +277,42 @@ func TestRun_RuleHookDefersUntilFirstSnapshot(t *testing.T) {
 		t.Fatalf("hook at %v with %d snapshots, want %v with %d", calls[0], nsnaps[0], want, len(sc.Workloads))
 	}
 }
+
+// TestRun_TimelineExtras checks the per-step baseline and override floor recorded with
+// Options.Timeline: every step has a baseline, the floor shows up only with an agent, and
+// recording changes no metric.
+func TestRun_TimelineExtras(t *testing.T) {
+	sc := loadScenario(t)
+	plain, err := harness.Run(context.Background(), sc, agentConfig(sc), 0, harness.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Timeline != nil {
+		t.Fatal("Timeline must be nil without Options.Timeline")
+	}
+	res, err := harness.Run(context.Background(), sc, agentConfig(sc), 0, harness.Options{Timeline: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	floors := 0
+	for name, m := range res.PerWorkload {
+		if m.BreachMinutes != plain.PerWorkload[name].BreachMinutes || m.OverprovRM != plain.PerWorkload[name].OverprovRM {
+			t.Errorf("%s: recording the timeline changed the metrics", name)
+		}
+		for _, s := range m.Samples {
+			ex, ok := res.Timeline[name][s.T]
+			if !ok {
+				t.Fatalf("%s: no timeline extra at %s", name, s.T)
+			}
+			if ex.BaselineDesired < 1 {
+				t.Errorf("%s %s: baseline desired %d", name, s.T, ex.BaselineDesired)
+			}
+			if ex.OverrideFloor > 0 {
+				floors++
+			}
+		}
+	}
+	if floors == 0 {
+		t.Error("the agent's override never appears as an override floor")
+	}
+}
