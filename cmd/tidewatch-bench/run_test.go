@@ -8,8 +8,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aayushsss1/tidewatch/pkg/llm"
 	"github.com/aayushsss1/tidewatch/sim/baselines"
@@ -17,6 +19,8 @@ import (
 	"github.com/aayushsss1/tidewatch/sim/harness"
 	"github.com/aayushsss1/tidewatch/sim/scenario"
 )
+
+const apiName = "api"
 
 const (
 	cfgHPA, cfgAgent = baselines.NameHPA, baselines.NameTWAgent
@@ -73,7 +77,7 @@ func fakeRC(t *testing.T, matrix string, calls *[]plannedRun) runConfig {
 			return harness.Result{
 				PerWorkload: map[string]cluster.Metrics{
 					leadName: {BreachMinutes: 3, OverprovRM: 5, SafetyViolation: 0, ScaleEvents: 2},
-					"api":    {BreachMinutes: 1},
+					apiName:  {BreachMinutes: 1},
 				},
 				Investigations: 2, LLMCalls: 5, InputTokens: 1_000_000, OutputTokens: 200_000, SkippedSteps: 0,
 			}, nil
@@ -359,8 +363,8 @@ func TestCommittedMatrices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 14 {
-		t.Errorf("smoke: %d runs, want 2 scenarios x 7 configs", len(runs))
+	if len(runs) != 16 {
+		t.Errorf("smoke: %d runs, want 2 scenarios x 8 configs", len(runs))
 	}
 	for _, p := range runs[:1] {
 		if _, err := scenario.Load(p.Path); err != nil {
@@ -389,6 +393,7 @@ func TestCommittedMatrices(t *testing.T) {
 			agent++
 		}
 	}
+	checkAblationsMatrix(t)
 	// 6 workloads x (4 scenario kinds + 2 slow-start variants) + 2 B scenarios; 7 configs, the agent x5.
 	if len(scenarios) != 38 || agent != 38*5 || len(hr) != 38*(6+5) {
 		t.Errorf("headline: %d scenarios, %d agent runs, %d runs", len(scenarios), agent, len(hr))
@@ -537,5 +542,102 @@ func TestOpenAIPricedRunNeedsCapAndCountsSpend(t *testing.T) {
 	}
 	if got := rows[1][col(rows, "model")]; got != "gpt-x" {
 		t.Errorf("model column = %q", got)
+	}
+}
+
+// checkAblationsMatrix plans the ablation matrix: 26 scenarios, 3 repeats for each of the 5
+// agent configs.
+func checkAblationsMatrix(t *testing.T) {
+	t.Helper()
+	f := filepath.Join("..", "..", "sim", "matrices", "ablations.yaml")
+	m, err := loadMatrix(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := plan(m, planOptions{MatrixFile: f, Guardrails: profMatched})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scenarios, agentRuns := map[string]bool{}, 0
+	for _, p := range runs {
+		scenarios[p.ScenarioID] = true
+		if baselines.IsAgent(p.Config) {
+			agentRuns++
+		}
+	}
+	if len(scenarios) != 26 || agentRuns != 26*5*3 || len(runs) != 26*(2+5*3) {
+		t.Errorf("ablations: %d scenarios, %d agent runs, %d runs", len(scenarios), agentRuns, len(runs))
+	}
+}
+
+func TestPlan_AblationConfigsAndNoneProfile(t *testing.T) {
+	mf := fixture(t, "")
+	m, err := loadMatrix(mf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Configs = []string{cfgHPA, baselines.NameTWAgentNoNotes}
+	m.Repeats = map[string]int{baselines.NameTWAgentNoNotes: 2}
+	runs, err := plan(m, planOptions{MatrixFile: mf, Guardrails: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2 scenarios x (hpa 1 + ablation 2): the ablation takes a profile and repeats, hpa does not.
+	if len(runs) != 6 {
+		t.Fatalf("%d runs, want 6", len(runs))
+	}
+	for _, p := range runs {
+		want := string(harness.GuardrailsNone)
+		if p.Config == cfgHPA {
+			want = noGuardrails
+		}
+		if p.Guardrails != want {
+			t.Errorf("%s guardrails = %q, want %q", p.Config, p.Guardrails, want)
+		}
+	}
+	if rep, _ := plan(m, planOptions{MatrixFile: mf, Repeats: 4, Guardrails: "none"}); len(rep) != 2*(1+4) {
+		t.Errorf("--repeats applies to every agent config: %d runs", len(rep))
+	}
+	if _, err := plan(m, planOptions{MatrixFile: mf, Guardrails: "both"}); err != nil {
+		t.Errorf("both must keep working: %v", err)
+	}
+}
+
+func TestRowsForLeadColumns(t *testing.T) {
+	sc, err := scenario.Parse([]byte(testScenario), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := harness.Result{
+		PerWorkload: map[string]cluster.Metrics{leadName: {}, apiName: {}},
+		Lead: map[string]harness.LeadTimes{
+			leadName: {Prescale: -90 * time.Second, HasPrescale: true, Override: 20 * time.Minute, HasOverride: true},
+			apiName:  {Prescale: 5 * time.Minute, HasPrescale: true},
+		},
+	}
+	rows := rowsFor(sc, plannedRun{ScenarioID: idFlash, Config: cfgAgent, Guardrails: profMatched}, 1, res, 0, 0)
+	if len(rows) != 2 || len(rows[0]) != len(csvHeader) {
+		t.Fatalf("rows = %v", rows)
+	}
+	pi, oi := slices.Index(csvHeader, "prescale_lead_s"), slices.Index(csvHeader, "override_lead_s")
+	if pi != len(csvHeader)-2 || oi != len(csvHeader)-1 {
+		t.Fatalf("lead columns must be appended last: %d %d", pi, oi)
+	}
+	byWorkload := map[string][]string{}
+	for _, r := range rows {
+		byWorkload[r[6]] = r
+	}
+	if r := byWorkload[leadName]; r[pi] != "-90" || r[oi] != "1200" {
+		t.Errorf("lead row lead columns = %q %q", r[pi], r[oi])
+	}
+	if r := byWorkload[apiName]; r[pi] != "300" || r[oi] != "" {
+		t.Errorf("api row lead columns = %q %q: undefined must be empty", r[pi], r[oi])
+	}
+	res.Lead = nil
+	hpaRun := plannedRun{ScenarioID: idFlash, Config: cfgHPA, Guardrails: noGuardrails}
+	for _, r := range rowsFor(sc, hpaRun, 1, res, 0, 0) {
+		if r[pi] != "" || r[oi] != "" {
+			t.Errorf("no event: lead columns must be empty, got %q %q", r[pi], r[oi])
+		}
 	}
 }

@@ -73,6 +73,10 @@ type Options struct {
 	GroupWindow, CloseAfter, StormWindow, StormQuiet time.Duration
 	StormTriggers                                    int
 	CorrThreshold                                    float64
+	// NoGrouping makes every workload's triggers an incident of their own: no time-window
+	// joining, no correlation joining and no storm mode. It is the simulator's grouping
+	// ablation; production leaves it false.
+	NoGrouping bool
 }
 
 func (o Options) withDefaults() Options {
@@ -142,7 +146,7 @@ func (m *Manager) Add(t signal.Trigger) (inc *Incident, stormStarted bool) {
 	}
 	m.times = m.times[cut:]
 
-	if m.storm == nil && len(m.times) > m.o.StormTriggers {
+	if !m.o.NoGrouping && m.storm == nil && len(m.times) > m.o.StormTriggers {
 		m.seq++
 		m.storm = &Incident{
 			ID: fmt.Sprintf("storm-%s-%d", m.nonce, m.seq), Storm: true, Opened: now, Status: StatusOpen,
@@ -175,6 +179,12 @@ func (m *Manager) Add(t signal.Trigger) (inc *Incident, stormStarted bool) {
 func (m *Manager) find(t signal.Trigger, now time.Time) (*Incident, time.Duration, bool) {
 	for _, in := range m.incs {
 		if in.Storm || in.Status == StatusClosed || in.Policy != t.Policy {
+			continue
+		}
+		if m.o.NoGrouping {
+			if in.Members[t.UID] != nil {
+				return in, 0, false
+			}
 			continue
 		}
 		if now.Sub(in.Opened) < m.o.GroupWindow {

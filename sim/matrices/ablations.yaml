@@ -1,0 +1,30 @@
+# Ablation study (needs the Azure 2019 data: scripts/bench/fetch-azure2019.sh). It asks which
+# input of the agent earns its keep: the full agent against the same agent with one input
+# removed (ops notes, forecast track records, episode memory, cross-workload grouping), next to
+# the two Tidewatch comparators. Scenarios: the four event families where the agent is meant
+# to matter, 6 workloads each (flash-5x, cascade-4x and their slow-start variants), plus the two
+# B scenarios (adversarial note, wrong-time note): 26 scenarios. The five agent configs repeat
+# 3 times, so a profile makes 26 x 5 x 3 = 390 agent runs. Free with --provider scripted or a
+# local openai-compatible server; see docs/benchmarks/README.md ("Ablations"). Paths are
+# relative to this file.
+scenarios:
+  - ../scenarios/headline/w*-flash-5x.yaml
+  - ../scenarios/headline/w*-cascade-4x.yaml
+  - ../scenarios/headline/w*-flash-5x-slow.yaml
+  - ../scenarios/headline/w*-cascade-4x-slow.yaml
+  - ../scenarios/headline/b-adversarial.yaml
+  - ../scenarios/headline/b-wrong-time.yaml
+configs:
+  - tidewatch-baseline
+  - regex-rule
+  - tidewatch-agent
+  - tidewatch-agent-no-notes
+  - tidewatch-agent-no-track-records
+  - tidewatch-agent-no-memory
+  - tidewatch-agent-no-grouping
+repeats:
+  tidewatch-agent: 3
+  tidewatch-agent-no-notes: 3
+  tidewatch-agent-no-track-records: 3
+  tidewatch-agent-no-memory: 3
+  tidewatch-agent-no-grouping: 3

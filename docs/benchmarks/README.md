@@ -50,6 +50,7 @@ Evaluated every step, per workload:
 | `tidewatch-baseline` | The real engine with the agent disabled: forecasting plus guardrails. It sizes for `max(reactive, forecast upper bound over the next time-to-ready plus margin)`, so it carries forecast-driven headroom and over-provisions more than HPA (see `internal/engine/baseline.go`). |
 | `regex-rule` | `tidewatch-baseline` plus a deterministic override that parses the note for a multiplier and a time. From event minus time-to-ready minus a margin to event plus 30 minutes it sets the floor to `ceil(N x currentLoad / (capacity x headroom))` on every workload in the policy. It goes through the same override store and engine, so the guardrails apply. It knows the measured startup time; the cron human does not. |
 | `tidewatch-agent` | The real engine plus the LLM agent (default model `claude-haiku-5-5`). |
+| `tidewatch-agent-no-notes`, `-no-track-records`, `-no-memory`, `-no-grouping` | The agent with one input removed; see Ablations. |
 | `oracle` | Perfect foresight: `ceil(max load over [t, t + startup + margin] / (capacity x headroom))`, clamped to the bounds and ignoring cooldowns. An upper bound, not a real controller. |
 
 HPA and KEDA are re-implementations of the published algorithms inside the simulator, not the
@@ -57,7 +58,7 @@ real controllers. They are simplified as described above (no scale-to-zero, one 
 
 ### Guardrail profiles
 
-Tidewatch configs run under two profiles:
+Tidewatch configs run under two profiles (and a third, `none`, for the ablation study below):
 
 - `matched` (the headline): step limits as loose as the HPA's (max step equals the policy's
   `maxReplicas`), short cooldowns, and the HPA's 300s scale-down stabilization, so the
@@ -65,7 +66,13 @@ Tidewatch configs run under two profiles:
 - `default` ("with safety rails"): the CRD defaults (scale up +5 per 60s, scale down -2 per
   300s, 10 minute stabilization).
 
-Controller configs have `guardrails = n/a` and are compared against both profiles.
+- `none` (simulator only, `--guardrails none`): no guardrails at all. Max step equals `maxReplicas`,
+  and the scale-up cooldown, scale-down cooldown and scale-down stabilization are 1ns (the smallest
+  non-zero duration: a zero would be re-defaulted by the CRD to 60s, 300s and 10 minutes). It measures
+  what the guardrails buy and is not a supported configuration; the CRD cannot switch guardrails off.
+  `--guardrails both` still means `matched` and `default`.
+
+Controller configs have `guardrails = n/a` and are compared against every profile.
 
 ### Scenarios
 
@@ -91,6 +98,96 @@ ramp; a scenario only discriminates when startup time exceeds what reaction can 
 `make bench-calibrate` checks this: the oracle must never breach, HPA must breach on every
 5x and cascade scenario and on each slow-start scenario (at least 4 minutes), and on at least
 4 of 6 flash-3x scenarios.
+
+### Ablations
+
+The four ablation configs are `tidewatch-agent` with one input removed. They are simulator-only
+(`agent.Ablations` in `internal/agent/ablations.go`, set through `RunnerOptions`; the zero value is
+production behavior and no CRD field or flag exists for them). Each removes the input from the agent's
+view only: the world (engine, recorded episodes, the policy's notes) is unchanged. They pair with
+`tidewatch-agent` and `tidewatch-baseline` on scenario, seed and guardrails like any agent config.
+
+| config | what the agent no longer has |
+|---|---|
+| `tidewatch-agent-no-notes` | The `get_ops_notes` tool. Also every `ContextDue` trigger, because that trigger carries the note's text and is derived from the note's time and multiplier: keeping it would hand the agent the event ("something is due at 08:00, x5") through the back door. The agent is woken only by forecast-breach, anomaly, model-disagreement, workload-change and over-provisioning signals. So this ablation removes both the note's content and the early, note-driven wake-up; it asks "what is the agent worth without any note?", not "what is the note's text worth once the agent is already awake?". |
+| `tidewatch-agent-no-track-records` | Each model's recent accuracy (`smape`, `coverage`) in `get_forecast` and `compare_forecasts`. The forecasts, peaks and intervals remain; the `compare_forecasts` description drops the "sMAPE/coverage" wording. The agent's own `get_decision_history` stays. |
+| `tidewatch-agent-no-memory` | The `find_similar_episodes` tool, and the `episodeRefs` field of `propose_scaling`. Episodes are still recorded; nothing reads them. `get_decision_history` stays (it is the workload's own override log, not an episode). |
+| `tidewatch-agent-no-grouping` | Cross-workload incidents. A workload's triggers never join another workload's incident (no 3-minute window, no lagged correlation, no storm mode), so a cascade becomes one investigation per workload, each seeing only itself: `get_related_workloads` is empty and a proposal cannot name another workload. |
+
+Unit tests (`internal/agent/ablations_test.go`, `pkg/tools`) assert that each ablation removes exactly
+its input (tool list, tool output, incident membership, trigger delivery) and that the zero value
+changes nothing.
+
+Run the ablation matrix (`sim/matrices/ablations.yaml`: the flash-5x, cascade-4x, flash-5x-slow and
+cascade-4x-slow families plus the two B scenarios, 26 scenarios; configs `tidewatch-baseline`,
+`regex-rule`, `tidewatch-agent` and the four ablations; 3 repeats for each of the five agent configs, so
+26 x 5 x 3 = 390 agent runs per guardrails profile). The baseline and regex-rule runs are free.
+
+- Free, scripted provider (checks the plumbing; the scripted agent is not a model, so do not read
+  results from it). Needs the Azure data (`scripts/bench/fetch-azure2019.sh`) and envtest, as in
+  "Reproducing":
+
+  ```
+  make build-bench
+  KUBEBUILDER_ASSETS=... bin/tidewatch-bench run --matrix sim/matrices/ablations.yaml --out bin/ablate \
+      --provider scripted
+  ```
+
+  `make bench-smoke` runs `tidewatch-agent-no-notes` on the two synthetic smoke scenarios, free and in
+  under a minute, so the ablation path is checked in CI.
+- Local model through any OpenAI-compatible server (free; `--price-in` and `--price-out` default to 0,
+  so no spend cap is needed):
+
+  ```
+  bin/tidewatch-bench run --matrix sim/matrices/ablations.yaml --out bin/ablate-local \
+      --provider openai --base-url http://localhost:11434/v1 --model <model>
+  ```
+
+- Anthropic (paid). Count the agent runs and multiply by the per-run bound from the cost estimate
+  below (USD 0.12 to 0.60 worst case per run on `claude-haiku-5-5`; no observed per-run figure is
+  published yet, and the report prints the observed `$/run` after a real run). The full matrix is 390 runs
+  per profile, so USD 47 to 234 worst case; `--repeats 1` makes it 130 runs (USD 16 to 78). Use
+  `--max-usd`, which is required, and `--resume`:
+
+  ```
+  bin/tidewatch-bench run --matrix sim/matrices/ablations.yaml --out bin/ablate --repeats 1 --max-usd 20 --resume
+  ```
+
+`--guardrails none` combines with any matrix: run the same configs under `none` and `matched` to see
+what the guardrails buy (the profile is part of the pairing key, so the two profiles stay separate in
+the report). The report lists the ablation configs next to the others, and its statistical tests add each
+ablation minus `tidewatch-agent` (breach, under- and over-provisioning), next to the existing comparisons.
+
+### Lead time
+
+Two per-workload columns are appended to `results.csv` (older CSVs without them still load in the
+report; a `--resume` of an old CSV is refused because its header differs, so start a new `--out`):
+
+- `prescale_lead_s`: event start minus the time from which ready replicas x pod capacity covered the
+  event's peak offered load (the highest load in `[start, end of hold]`) continuously up to the event
+  start, looking back at most 2 hours. A config that held capacity, shrank and scaled up again late is
+  not credited for the early stretch. If capacity was not there at the event start, it is the first time
+  before the end of the hold that it was, so the value is negative. Positive means capacity was ready
+  early. It is capped at 7200 (capacity already there 2 hours ahead), or at the first accounted sample
+  when the event is less than 2 hours into the run. Empty when capacity never
+  arrived before the hold ended, and for scenarios or workloads with no event (the control scenarios).
+  It is measured for every config, controllers included. It reads the ready series, so it includes pod
+  startup: an agent that decides on time but starts pods late scores late.
+- `override_lead_s`: event start minus the earliest start of an override that is in force at the event
+  start (`start <= event start < end`; it is never negative), from the overrides the harness saw in the override
+  store each step (first start seen, latest end seen). Empty for configs that make no overrides, and when
+  none covers the event start. It is measured from the override's scheduled start, not from when it was
+  proposed, and does not check how far the floor is above the baseline.
+
+If a scenario has several events only the first is measured. A cascade workload's event is the first
+event shifted by its lag. The report adds a "Prescale lead time" table per profile (median and IQR by
+config and family, with how many rows had the metric defined) and an "Override lead time" table when any
+override exists, and includes both in `summary.json` (`profiles.<name>.prescale`). The medians cover rows where the metric
+is defined; the count of rows where capacity never arrived ("never k"; the worst outcome) is printed next
+to each cell and stored as `n_never_prescale`, so a config that is more often late cannot hide behind a
+better median. The kind collector leaves both columns empty. Because the columns come before the kind
+collector's `env`, `p95_ms` and `p99_ms`, `kind-collect` refuses to append to a kind `results.csv` written
+before this change; use a new `--out`.
 
 ### Pairing and common random numbers
 

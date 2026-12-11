@@ -58,3 +58,19 @@ func TestGuardrailsReachPolicySpec(t *testing.T) {
 		t.Error("unknown profile should error")
 	}
 }
+
+func TestGuardrailsNoneReachPolicySpec(t *testing.T) {
+	n := policyFor(t, GuardrailsNone, "gr-none").Spec.Guardrails
+	if n.ScaleUp.MaxStep != 60 || n.ScaleDown.MaxStep != 60 {
+		t.Errorf("none max steps = %d/%d, want 60/60 (maxReplicas)", n.ScaleUp.MaxStep, n.ScaleDown.MaxStep)
+	}
+	// 0 would be re-defaulted to 60s/300s/10m by the CRD, so "none" is the smallest non-zero duration.
+	for name, d := range map[string]time.Duration{
+		"scale-up cooldown": n.ScaleUp.Cooldown.Duration, "scale-down cooldown": n.ScaleDown.Cooldown.Duration,
+		"stabilization": n.ScaleDown.StabilizationWindow.Duration,
+	} {
+		if d != time.Nanosecond {
+			t.Errorf("none %s = %v, want 1ns", name, d)
+		}
+	}
+}

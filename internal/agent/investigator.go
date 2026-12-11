@@ -94,6 +94,8 @@ type Investigator struct {
 	// Observer, when set, is called once per investigation that reaches the model
 	// and returns that investigation's llm.Limits.Observer. Nil means no overhead.
 	Observer func(incidentID string) func(llm.Turn)
+	// Ablations removes inputs from the agent (simulator only); the zero value changes nothing.
+	Ablations Ablations
 }
 
 // Result describes what an investigation did.
@@ -245,7 +247,7 @@ func (iv *Investigator) investigate(ctx context.Context, inc *Incident, deadline
 		lim.Observer = iv.Observer(inc.ID)
 	}
 	out, ltrace, err := llm.Run(rctx, iv.Provider, systemPrompt, Brief(inc, orderedSnaps(snaps)),
-		tools.For(iv.source(pol, inc), scopeOf(pol, inc)), lim)
+		iv.Ablations.filterTools(tools.For(iv.source(pol, inc), iv.scopeOf(pol, inc))), lim)
 	if iv.Budget != nil {
 		iv.Budget.Spend(out.InputTokens + out.OutputTokens)
 	}
@@ -359,10 +361,10 @@ func (iv *Investigator) hold(inc *Incident, snaps map[types.UID]engine.Snapshot,
 }
 
 // scopeOf is what the incident's tools may touch.
-func scopeOf(pol *v1.TidePolicy, inc *Incident) tools.Scope {
+func (iv *Investigator) scopeOf(pol *v1.TidePolicy, inc *Incident) tools.Scope {
 	sc := tools.Scope{
 		Policy: inc.Policy.Namespace + "." + inc.Policy.Name, Namespaces: namespacesOf(inc),
-		RedactEvents: pol.Spec.Agent.RedactEventMessages,
+		RedactEvents: pol.Spec.Agent.RedactEventMessages, OmitTrackRecords: iv.Ablations.NoTrackRecords,
 	}
 	for _, uid := range sortedUIDs(inc.Members) {
 		m := inc.Members[uid]

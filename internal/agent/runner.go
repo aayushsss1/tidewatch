@@ -62,6 +62,9 @@ type RunnerOptions struct {
 	PromFactory PromFactory
 	// Observer receives every investigation's model turns; nil disables it.
 	Observer func(incidentID string) func(llm.Turn)
+	// Ablations removes inputs from the agent for the simulator's ablation study. The zero
+	// value is production behavior.
+	Ablations Ablations
 }
 
 // closedIncident is an incident that closed but is not recorded yet because
@@ -87,6 +90,7 @@ type Runner struct {
 	clk      clock.Clock
 	workers  int
 	provider llm.Provider
+	abl      Ablations
 
 	in       chan signal.Trigger
 	mgr      *Manager
@@ -121,20 +125,20 @@ func NewRunner(
 		o.TokenBudgetPerHour = defaultBudget
 	}
 	run := &Runner{
-		c: c, rd: r, eng: eng, store: store, clk: o.Clock, workers: o.Workers, provider: o.Provider,
+		c: c, rd: r, eng: eng, store: store, clk: o.Clock, workers: o.Workers, provider: o.Provider, abl: o.Ablations,
 		in:    make(chan signal.Trigger, triggerBuffer),
 		queue: NewQueue(WithClock(o.Clock)),
 		rec:   &episodes.Recorder{C: c, R: r, Clock: o.Clock},
 	}
 	corr := NewCorrelator(eng, o.Clock)
-	run.mgr = NewManager(o.Clock, corr, Options{})
+	run.mgr = NewManager(o.Clock, corr, Options{NoGrouping: o.Ablations.NoGrouping})
 	run.notifier = NewNotifier(rec, o.WebhookURL, run.notifyOnAuto)
 	run.inv = &Investigator{
 		Provider: o.Provider, Store: store, Client: c, Reader: r, Engine: eng,
 		Episodes: episodes.Finder(&episodes.Reader{R: r}, run.finderQuery),
 		Notifier: run.notifier, Budget: NewBudget(o.TokenBudgetPerHour, o.Clock),
 		Breaker: NewBreaker(breakerTrips, breakerOpen, o.Clock), Clock: o.Clock,
-		Correlator: corr, PromFactory: o.PromFactory, Observer: o.Observer,
+		Correlator: corr, PromFactory: o.PromFactory, Observer: o.Observer, Ablations: o.Ablations,
 	}
 	if run.inv.PromFactory == nil {
 		run.inv.PromFactory = prom.New
@@ -148,6 +152,9 @@ func (r *Runner) NeedLeaderElection() bool { return true }
 // Submit queues a trigger for the runner. It never blocks: when the buffer is
 // full the trigger is dropped and counted. It is safe for concurrent use.
 func (r *Runner) Submit(t signal.Trigger) {
+	if r.abl.dropsTrigger(t) {
+		return
+	}
 	select {
 	case r.in <- t:
 	default:

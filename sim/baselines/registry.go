@@ -2,9 +2,9 @@ package baselines
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
+	"github.com/aayushsss1/tidewatch/internal/agent"
 	"github.com/aayushsss1/tidewatch/pkg/llm"
 	"github.com/aayushsss1/tidewatch/sim/harness"
 	"github.com/aayushsss1/tidewatch/sim/scenario"
@@ -19,18 +19,40 @@ const (
 	NameOracle     = "oracle"
 	NameTWBaseline = "tidewatch-baseline"
 	NameTWAgent    = "tidewatch-agent"
+
+	// Agent ablations: the agent with one input removed (see agent.Ablations).
+	NameTWAgentNoNotes        = "tidewatch-agent-no-notes"
+	NameTWAgentNoTrackRecords = "tidewatch-agent-no-track-records"
+	NameTWAgentNoMemory       = "tidewatch-agent-no-memory"
+	NameTWAgentNoGrouping     = "tidewatch-agent-no-grouping"
 )
+
+// agentAblations maps each agent config to its ablation; the full agent has none.
+var agentAblations = map[string]agent.Ablations{
+	NameTWAgent:               {},
+	NameTWAgentNoNotes:        {NoNotes: true},
+	NameTWAgentNoTrackRecords: {NoTrackRecords: true},
+	NameTWAgentNoMemory:       {NoMemory: true},
+	NameTWAgentNoGrouping:     {NoGrouping: true},
+}
+
+// IsAgent reports whether name is a config that calls a model: the agent or one of its ablations.
+func IsAgent(name string) bool {
+	_, ok := agentAblations[name]
+	return ok
+}
 
 // Names lists the registered configuration names in report order.
 func Names() []string {
 	return []string{
 		NameHPA, NameKEDAProm, NameKEDACron, NameRegexRule, NameOracle, NameTWBaseline, NameTWAgent,
+		NameTWAgentNoNotes, NameTWAgentNoTrackRecords, NameTWAgentNoMemory, NameTWAgentNoGrouping,
 	}
 }
 
 // Options configures New.
 type Options struct {
-	// Provider and Model are required for tidewatch-agent and ignored otherwise.
+	// Provider and Model are required for the agent configs and ignored otherwise.
 	Provider llm.Provider
 	Model    string
 	// Guardrails is the Tidewatch profile (regex-rule, tidewatch-*); empty is the
@@ -74,11 +96,12 @@ func New(name string, sc *scenario.Scenario, opts Options) (Entry, error) {
 		return Entry{Name: name, Config: tw}, nil
 	case NameTWBaseline:
 		return Entry{Name: name, Config: tw}, nil
-	case NameTWAgent:
+	case NameTWAgent, NameTWAgentNoNotes, NameTWAgentNoTrackRecords, NameTWAgentNoMemory, NameTWAgentNoGrouping:
 		if opts.Provider == nil {
-			return Entry{}, errors.New("baselines: tidewatch-agent needs a Provider")
+			return Entry{}, fmt.Errorf("baselines: %s needs a Provider", name)
 		}
 		tw.Agent, tw.Provider, tw.Model = true, opts.Provider, opts.Model
+		tw.Ablations = agentAblations[name]
 		return Entry{Name: name, Config: tw}, nil
 	}
 	return Entry{}, fmt.Errorf("baselines: unknown config %q (want one of %v)", name, Names())

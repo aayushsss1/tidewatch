@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -341,5 +343,102 @@ func TestTools_CapQueryMetricsAndSimilarEpisodes(t *testing.T) {
 	out, err = find(t, ts, "find_similar_episodes").Run(context.Background(), json.RawMessage(`{}`))
 	if err != nil || len(out) > 4096 || !json.Valid([]byte(out)) {
 		t.Fatalf("episodes len=%d err=%v", len(out), err)
+	}
+}
+
+const (
+	nameCompare     = "compare_forecasts"
+	nameGetForecast = "get_forecast"
+)
+
+type trackedSource struct{ fakeSource }
+
+func (trackedSource) Forecasts(context.Context, WorkloadRef) (ForecastSet, error) {
+	return ForecastSet{Models: []ModelForecast{{
+		Name: "hw", Peak: 10, SMAPE: 0.123, Coverage: 0.9, Points: []ForecastPoint{{T: 1, Value: 2}},
+	}}}, nil
+}
+
+func TestForecastTools_OmitTrackRecords(t *testing.T) {
+	for _, tc := range []struct {
+		tool, desc string
+		omit       bool
+	}{
+		{nameCompare, "sMAPE", false}, {nameCompare, "sMAPE", true},
+		{nameGetForecast, "", false}, {nameGetForecast, "", true},
+	} {
+		sc := scope
+		sc.OmitTrackRecords = tc.omit
+		tl := find(t, For(trackedSource{}, sc), tc.tool)
+		out, err := tl.Run(context.Background(), webArg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hasTrack := strings.Contains(out, `"smape"`) || strings.Contains(out, `"coverage"`)
+		if hasTrack == tc.omit {
+			t.Errorf("%s omit=%v: track record present = %v: %s", tc.tool, tc.omit, hasTrack, out)
+		}
+		if !strings.Contains(out, `"peak":10`) || !strings.Contains(out, `"name":"hw"`) {
+			t.Errorf("%s omit=%v: forecast fields missing: %s", tc.tool, tc.omit, out)
+		}
+		if tc.desc != "" && strings.Contains(tl.Def().Description, tc.desc) == tc.omit {
+			t.Errorf("%s omit=%v: description %q", tc.tool, tc.omit, tl.Def().Description)
+		}
+	}
+}
+
+// With the zero Scope the tool definitions and the forecast tools' output are identical to
+// what the code produced before the ablation hooks existed (testdata/zero_value_golden.json was
+// captured from origin/main before them).
+func TestZeroScopeMatchesPreAblationGolden(t *testing.T) {
+	raw, err := os.ReadFile("testdata/zero_value_golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var golden struct {
+		Defs             []json.RawMessage `json:"defs"`
+		GetForecast      string            `json:"get_forecast"`
+		CompareForecasts string            `json:"compare_forecasts"`
+	}
+	if err := json.Unmarshal(raw, &golden); err != nil {
+		t.Fatal(err)
+	}
+	ts := For(nil, Scope{})
+	if len(ts) != len(golden.Defs) {
+		t.Fatalf("%d tools, golden has %d", len(ts), len(golden.Defs))
+	}
+	for i, x := range ts {
+		b, _ := json.Marshal(x.Def())
+		var got, want any
+		_ = json.Unmarshal(b, &got)
+		_ = json.Unmarshal(golden.Defs[i], &want)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("tool %d (%s) changed:\n got %s\nwant %s", i, x.Def().Name, b, golden.Defs[i])
+		}
+	}
+	outputs := map[string]string{nameGetForecast: golden.GetForecast, nameCompare: golden.CompareForecasts}
+	for name, want := range outputs {
+		out, err := find(t, For(trackedSource{}, scope), name).Run(context.Background(), webArg)
+		if err != nil || out != want {
+			t.Errorf("%s output changed (err %v):\n got %s\nwant %s", name, err, out, want)
+		}
+	}
+}
+
+// untracked must stay ModelForecast minus the track record, field for field and tag for tag.
+func TestUntrackedMirrorsModelForecast(t *testing.T) {
+	full, ut := reflect.TypeFor[ModelForecast](), reflect.TypeFor[untracked]()
+	want := map[string]string{}
+	for f := range full.Fields() {
+		if f.Name != "SMAPE" && f.Name != "Coverage" {
+			want[f.Name] = f.Type.String() + "|" + string(f.Tag)
+		}
+	}
+	got := map[string]string{}
+	for f := range ut.Fields() {
+		got[f.Name] = f.Type.String() + "|" + string(f.Tag)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("untracked drifted from ModelForecast:\n got %v\nwant %v", got, want)
 	}
 }
