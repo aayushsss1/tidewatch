@@ -107,6 +107,65 @@
     {
       "id": 2,
       "type": "stat",
+      "title": "Pending approvals",
+      "description": "Metric: tidewatch_agent_pending_approvals. Manual-mode proposals awaiting approval.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 2
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(tidewatch_agent_pending_approvals{namespace=~\"$namespace\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
       "title": "Workloads managed",
       "description": "Metric: tidewatch_desired_replicas",
       "datasource": {
@@ -115,8 +174,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 0,
+        "w": 3,
+        "x": 3,
         "y": 2
       },
       "targets": [
@@ -160,7 +219,7 @@
       }
     },
     {
-      "id": 3,
+      "id": 4,
       "type": "stat",
       "title": "Active overrides",
       "description": "Metric: tidewatch_overrides_active",
@@ -170,8 +229,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 4,
+        "w": 3,
+        "x": 6,
         "y": 2
       },
       "targets": [
@@ -219,7 +278,7 @@
       }
     },
     {
-      "id": 4,
+      "id": 5,
       "type": "stat",
       "title": "Investigations (24h)",
       "description": "Metric: tidewatch_agent_investigations_total",
@@ -229,8 +288,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 8,
+        "w": 3,
+        "x": 9,
         "y": 2
       },
       "targets": [
@@ -274,7 +333,7 @@
       }
     },
     {
-      "id": 5,
+      "id": 6,
       "type": "stat",
       "title": "Tokens (1h)",
       "description": "Metric: tidewatch_agent_tokens_total",
@@ -284,7 +343,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
+        "w": 3,
         "x": 12,
         "y": 2
       },
@@ -329,7 +388,7 @@
       }
     },
     {
-      "id": 6,
+      "id": 7,
       "type": "stat",
       "title": "Token budget remaining",
       "description": "Hourly budget minus tokens used this hour (tidewatch_agent_budget_remaining). Only updated when an investigation runs.",
@@ -339,8 +398,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 16,
+        "w": 5,
+        "x": 15,
         "y": 2
       },
       "targets": [
@@ -392,7 +451,7 @@
       }
     },
     {
-      "id": 7,
+      "id": 8,
       "type": "stat",
       "title": "Engine errors (1h)",
       "description": "Metric: controller_runtime_reconcile_errors_total",
@@ -453,7 +512,7 @@
     {
       "type": "row",
       "title": "Per workload",
-      "id": 8,
+      "id": 9,
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -464,10 +523,10 @@
       "panels": []
     },
     {
-      "id": 9,
+      "id": 10,
       "type": "timeseries",
-      "title": "Forecast with bands (point, lower, upper)",
-      "description": "Metric: tidewatch_forecast{bound}. Load at the horizon point, in the units of the policy's load query. The operator does not export the observed load; see the capacity ratio panel for load against capacity.",
+      "title": "Observed load vs forecast with bands",
+      "description": "Metrics: tidewatch_observed_load (what the engine last read) and tidewatch_forecast{bound} (value at the horizon point), both in the units of the policy's load query.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -484,9 +543,18 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
+          "expr": "tidewatch_observed_load{namespace=~\"$namespace\",workload=~\"$workload\"}",
+          "legendFormat": "{{workload}} observed",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
           "expr": "tidewatch_forecast{namespace=~\"$namespace\",workload=~\"$workload\",bound=\"point\"}",
           "legendFormat": "{{workload}} {{model}} point",
-          "refId": "A"
+          "refId": "B"
         },
         {
           "datasource": {
@@ -495,7 +563,7 @@
           },
           "expr": "tidewatch_forecast{namespace=~\"$namespace\",workload=~\"$workload\",bound=\"lower\"}",
           "legendFormat": "{{workload}} {{model}} lower",
-          "refId": "B"
+          "refId": "C"
         },
         {
           "datasource": {
@@ -504,7 +572,7 @@
           },
           "expr": "tidewatch_forecast{namespace=~\"$namespace\",workload=~\"$workload\",bound=\"upper\"}",
           "legendFormat": "{{workload}} {{model}} upper",
-          "refId": "C"
+          "refId": "D"
         }
       ],
       "fieldConfig": {
@@ -547,7 +615,7 @@
       }
     },
     {
-      "id": 10,
+      "id": 11,
       "type": "timeseries",
       "title": "Capacity ratio (1.0 = at capacity)",
       "description": "Metric: tidewatch_capacity_ratio. Observed load / (ready replicas x target per replica). Above 1.0 the workload is short of capacity.",
@@ -607,7 +675,7 @@
       }
     },
     {
-      "id": 11,
+      "id": 12,
       "type": "timeseries",
       "title": "Ready vs desired vs baseline-only replicas",
       "description": "Metrics: tidewatch_desired_replicas, tidewatch_baseline_only_replicas, kube_deployment_status_replicas_ready (kube-state-metrics; Deployment targets only, joined by the <name>-deploy workload naming). Desired above baseline-only means an agent override is lifting the floor.",
@@ -667,10 +735,10 @@
       }
     },
     {
-      "id": 12,
-      "type": "timeseries",
-      "title": "Override lift (desired minus baseline-only)",
-      "description": "Metrics: tidewatch_desired_replicas - tidewatch_baseline_only_replicas. Non-zero spans are the windows where an override is in force; tidewatch_overrides_active counts them cluster-wide.",
+      "id": 13,
+      "type": "state-timeline",
+      "title": "Override windows",
+      "description": "Metric: tidewatch_override_active (1 while an agent override covers now). Floor and end time: tidewatch_override_replicas, tidewatch_override_expiry_timestamp_seconds.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -687,7 +755,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "tidewatch_desired_replicas{namespace=~\"$namespace\",workload=~\"$workload\"} - tidewatch_baseline_only_replicas{namespace=~\"$namespace\",workload=~\"$workload\"}",
+          "expr": "tidewatch_override_active{namespace=~\"$namespace\",workload=~\"$workload\"}",
           "legendFormat": "{{workload}}",
           "refId": "A"
         }
@@ -695,26 +763,48 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "stepAfter",
-            "fillOpacity": 20
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "none",
+                  "color": "transparent"
+                },
+                "1": {
+                  "text": "override",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
           }
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
+        "showValue": "never",
+        "mergeValues": true,
+        "rowHeight": 0.8
       }
     },
     {
-      "id": 13,
+      "id": 14,
       "type": "timeseries",
       "title": "Decisions by source and verdict",
       "description": "Metric: tidewatch_decisions_total. held, clamped or rejected verdicts mean a guardrail limited the decision.",
@@ -756,10 +846,10 @@
       }
     },
     {
-      "id": 14,
+      "id": 15,
       "type": "timeseries",
-      "title": "Active overrides",
-      "description": "Metric: tidewatch_overrides_active",
+      "title": "Override floor vs baseline-only replicas",
+      "description": "Metrics: tidewatch_override_replicas, tidewatch_baseline_only_replicas. The floor applies only while the override is active.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -776,19 +866,23 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "tidewatch_overrides_active",
-          "legendFormat": "active",
+          "expr": "tidewatch_override_replicas{namespace=~\"$namespace\",workload=~\"$workload\"} > 0",
+          "legendFormat": "{{workload}} override floor",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "tidewatch_baseline_only_replicas{namespace=~\"$namespace\",workload=~\"$workload\"}",
+          "legendFormat": "{{workload}} baseline-only",
+          "refId": "B"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "stepAfter",
-            "fillOpacity": 20
-          }
+          "unit": "short"
         },
         "overrides": []
       },
@@ -805,7 +899,7 @@
     {
       "type": "row",
       "title": "Forecast quality",
-      "id": 15,
+      "id": 16,
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -816,7 +910,7 @@
       "panels": []
     },
     {
-      "id": 16,
+      "id": 17,
       "type": "timeseries",
       "title": "Forecast error (sMAPE) by model and lead",
       "description": "Metric: tidewatch_forecast_error. Windowed sMAPE per model and lead time; lower is better.",
@@ -858,7 +952,7 @@
       }
     },
     {
-      "id": 17,
+      "id": 18,
       "type": "timeseries",
       "title": "Scored agent overrides by outcome (1h)",
       "description": "Metric: tidewatch_decision_outcome_total. timely, late or unneeded: the track record of agent overrides.",
@@ -902,7 +996,7 @@
     {
       "type": "row",
       "title": "Agent",
-      "id": 18,
+      "id": 19,
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -913,7 +1007,7 @@
       "panels": []
     },
     {
-      "id": 19,
+      "id": 20,
       "type": "timeseries",
       "title": "Investigations by trigger and result",
       "description": "Metric: tidewatch_agent_investigations_total",
@@ -955,7 +1049,7 @@
       }
     },
     {
-      "id": 20,
+      "id": 21,
       "type": "timeseries",
       "title": "Tool calls by tool",
       "description": "Metric: tidewatch_agent_tool_calls_total. One investigation makes several tool calls.",
@@ -997,7 +1091,7 @@
       }
     },
     {
-      "id": 21,
+      "id": 22,
       "type": "timeseries",
       "title": "Tokens by direction",
       "description": "Metric: tidewatch_agent_tokens_total (per minute).",
@@ -1039,10 +1133,10 @@
       }
     },
     {
-      "id": 22,
+      "id": 23,
       "type": "timeseries",
       "title": "Investigation latency (p50 / p95)",
-      "description": "Metric: tidewatch_agent_latency_seconds. Wall time of one investigation (covers all LLM calls in it).",
+      "description": "Metric: tidewatch_agent_latency_seconds. Wall time of one investigation (covers all LLM requests in it).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1090,10 +1184,10 @@
       }
     },
     {
-      "id": 23,
+      "id": 24,
       "type": "timeseries",
       "title": "Budget skips, circuit breaker, queue",
-      "description": "Metrics: tidewatch_agent_investigations_total{result=skipped_budget_exhausted}, tidewatch_agent_circuit_open, tidewatch_agent_queue_depth, tidewatch_agent_triggers_dropped_total, tidewatch_agent_storm. Pending approvals are not exported.",
+      "description": "Metrics: tidewatch_agent_investigations_total{result=skipped_budget_exhausted}, tidewatch_agent_circuit_open, tidewatch_agent_queue_depth, tidewatch_agent_triggers_dropped_total, tidewatch_agent_storm. ",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1168,20 +1262,113 @@
       }
     },
     {
+      "id": 25,
+      "type": "timeseries",
+      "title": "LLM requests by outcome",
+      "description": "Metric: tidewatch_llm_requests_total",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 60
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (provider,model,outcome) (rate(tidewatch_llm_requests_total[5m]))",
+          "legendFormat": "{{provider}} {{model}} {{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "LLM request latency (p50 / p95)",
+      "description": "Metric: tidewatch_llm_request_duration_seconds. One provider request (a single investigation makes several).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 60
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "histogram_quantile(0.5,sum by (le) (rate(tidewatch_llm_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "histogram_quantile(0.95,sum by (le) (rate(tidewatch_llm_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p95",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "type": "row",
       "title": "Operator health",
-      "id": 24,
+      "id": 27,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 61
+        "y": 69
       },
       "panels": []
     },
     {
-      "id": 25,
+      "id": 28,
       "type": "timeseries",
       "title": "Reconcile errors and rate by controller",
       "description": "Metrics: controller_runtime_reconcile_errors_total, controller_runtime_reconcile_total",
@@ -1193,7 +1380,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 62
+        "y": 70
       },
       "targets": [
         {
@@ -1232,7 +1419,7 @@
       }
     },
     {
-      "id": 26,
+      "id": 29,
       "type": "timeseries",
       "title": "Workqueue depth and queue latency p95",
       "description": "Metrics: workqueue_depth, workqueue_queue_duration_seconds (controller-runtime)",
@@ -1244,7 +1431,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 62
+        "y": 70
       },
       "targets": [
         {
@@ -1283,7 +1470,7 @@
       }
     },
     {
-      "id": 27,
+      "id": 30,
       "type": "timeseries",
       "title": "Engine step duration p95 per workload",
       "description": "Metric: tidewatch_step_duration_seconds. Time to evaluate one workload in a tick.",
@@ -1295,7 +1482,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 62
+        "y": 70
       },
       "targets": [
         {

@@ -98,9 +98,9 @@ func newProvider(name, model, baseURL string) llm.Provider {
 			setupLog.Error(nil, "LLM provider requires an API key; agent disabled", "provider", name, "env", apiKeyEnv)
 			return nil
 		}
-		return anthropic.New(key, model)
+		return llm.Instrument(anthropic.New(key, model))
 	case providerOpenAI:
-		return openai.New(os.Getenv(apiKeyEnv), model, openai.WithBaseURL(baseURL))
+		return llm.Instrument(openai.New(os.Getenv(apiKeyEnv), model, openai.WithBaseURL(baseURL)))
 	}
 	setupLog.Error(nil, "Unknown --llm-provider; agent disabled", "provider", name)
 	return nil

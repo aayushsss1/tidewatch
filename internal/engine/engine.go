@@ -479,4 +479,7 @@ func (e *Engine) recordPhase1Metrics(it *item) {
 	if capacity := float64(it.scale.Ready) * it.cfg.TargetPerReplica; capacity > 0 && !math.IsNaN(it.actual) {
 		capacityRatioGauge.WithLabelValues(ns, name).Set(it.actual / capacity)
 	}
+	if !math.IsNaN(it.actual) {
+		observedLoadGauge.WithLabelValues(ns, name).Set(it.actual)
+	}
 }

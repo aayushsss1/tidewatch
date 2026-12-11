@@ -101,6 +101,8 @@ prometheusRule:
     heldFor: 15m
     agentBudgetFor: 0m
     agentCircuitFor: 10m
+    llmErrorRatio: 0.5
+    llmErrorsFor: 15m
 
 rbac:
   # Aggregate-style admin/editor/viewer ClusterRoles for the Tidewatch CRDs and the metrics-reader role.
