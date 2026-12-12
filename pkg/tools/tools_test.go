@@ -442,3 +442,19 @@ func TestUntrackedMirrorsModelForecast(t *testing.T) {
 		t.Errorf("untracked drifted from ModelForecast:\n got %v\nwant %v", got, want)
 	}
 }
+
+func TestParseFinalWith_IgnoresEpisodeRefs(t *testing.T) {
+	p, _, err := ParseFinalWith(call("propose_scaling", proposal), true)
+	if err != nil || p == nil || len(p.EpisodeRefs) != 0 {
+		t.Fatalf("refs must be dropped: %+v %v", p, err)
+	}
+	// Too many refs would be rejected normally, but not when the field is ignored.
+	many := strings.Replace(proposal, `["e1"]`, `["1","2","3","4","5","6"]`, 1)
+	if _, _, err := ParseFinal(call("propose_scaling", many)); err == nil {
+		t.Fatal("six refs must be rejected by default")
+	}
+	p, _, err = ParseFinalWith(call("propose_scaling", many), true)
+	if err != nil || p == nil || len(p.EpisodeRefs) != 0 {
+		t.Fatalf("ablated parse: %+v %v", p, err)
+	}
+}

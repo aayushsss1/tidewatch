@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,6 +132,17 @@ func (rc *runConfig) provider() (llm.Provider, error) {
 	case providerOpenAI:
 		if rc.PriceIn < 0 || rc.PriceOut < 0 {
 			return nil, errors.New("--price-in and --price-out must not be negative")
+		}
+		if rc.BaseURL == "" {
+			// An empty base URL would silently mean the paid api.openai.com.
+			return nil, errors.New("--provider openai needs --base-url (for example http://localhost:11434/v1 " +
+				"for a local server, or https://api.openai.com/v1 with --price-in, --price-out and --max-usd)")
+		}
+		if u, err := url.Parse(rc.BaseURL); err != nil || u.Host == "" {
+			return nil, fmt.Errorf("--base-url %q is not a valid URL", rc.BaseURL)
+		} else if strings.EqualFold(u.Hostname(), "api.openai.com") && rc.PriceIn <= 0 && rc.PriceOut <= 0 {
+			return nil, errors.New("api.openai.com is a paid API: pass --price-in and --price-out (USD per million tokens) " +
+				"so the spend cap can count cost, and --max-usd")
 		}
 		return openai.New(rc.key, rc.Model, openai.WithBaseURL(rc.BaseURL)), nil
 	}

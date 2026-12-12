@@ -284,3 +284,27 @@ func TestName(t *testing.T) {
 		t.Fatal(p.Name(), p.Model())
 	}
 }
+
+func TestTurn_SwitchesToMaxCompletionTokensWhenRejected(t *testing.T) {
+	s := newServer(t,
+		reply{status: 400, body: `{"error":{"message":"Unsupported parameter 'max_tokens', use 'max_completion_tokens'."}}`},
+		ok(textReply("hi", 1, 1)),
+	)
+	p := s.provider("")
+	req := userReq()
+	req.MaxTokens = 123
+	if _, err := p.Turn(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if s.hits != 2 || s.bodies[0]["max_tokens"] != float64(123) || s.bodies[1]["max_completion_tokens"] != float64(123) ||
+		s.bodies[1]["max_tokens"] != nil {
+		t.Fatalf("hits=%d bodies=%v", s.hits, s.bodies)
+	}
+	// The choice is remembered: the next turn goes straight to max_completion_tokens.
+	if _, err := p.Turn(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if s.hits != 3 || s.bodies[2]["max_completion_tokens"] != float64(123) || s.bodies[2]["max_tokens"] != nil {
+		t.Fatalf("hits=%d bodies=%v", s.hits, s.bodies)
+	}
+}

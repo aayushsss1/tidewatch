@@ -98,6 +98,14 @@ func checkCommon(reason string, confidence *float64) error {
 
 // ParseFinal validates a terminal tool call.
 func ParseFinal(call llm.ToolCall) (p *Proposal, noAction *NoAction, err error) {
+	return ParseFinalWith(call, false)
+}
+
+// ParseFinalWith is ParseFinal for a run where episode memory is switched off
+// (the NoMemory ablation): with ignoreEpisodeRefs the episodeRefs field is not
+// validated and not returned, so a model that sends it anyway cannot influence
+// the run or have a proposal rejected over a field it was never offered.
+func ParseFinalWith(call llm.ToolCall, ignoreEpisodeRefs bool) (p *Proposal, noAction *NoAction, err error) {
 	switch call.Name {
 	case "no_action":
 		var a struct {
@@ -137,6 +145,9 @@ func ParseFinal(call llm.ToolCall) (p *Proposal, noAction *NoAction, err error) 
 		}
 		if len(a.Overrides) > maxOverrides {
 			return nil, nil, fmt.Errorf("at most %d overrides", maxOverrides)
+		}
+		if ignoreEpisodeRefs {
+			a.EpisodeRefs = nil
 		}
 		if len(a.EpisodeRefs) > maxEpisodeRefs {
 			return nil, nil, fmt.Errorf("at most %d episodeRefs", maxEpisodeRefs)

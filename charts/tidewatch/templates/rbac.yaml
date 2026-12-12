@@ -2,11 +2,9 @@
 {{- $sa := include "tidewatch.serviceAccountName" . }}
 {{- $roleDocs := regexSplit "(?m)^---$" (.Files.Get "files/role.yaml") -1 }}
 {{- $clusterRules := list }}
-{{- $nsRules := list }}
 {{- range $roleDocs }}
 {{- $d := fromYaml . }}
 {{- if eq (default "" $d.kind) "ClusterRole" }}{{ $clusterRules = $d.rules }}{{ end }}
-{{- if eq (default "" $d.kind) "Role" }}{{ $nsRules = $d.rules }}{{ end }}
 {{- end }}
 # Manager permissions: rules come from files/role.yaml, a byte copy of config/rbac/role.yaml (make helm-sync).
 apiVersion: rbac.authorization.k8s.io/v1
@@ -33,32 +31,38 @@ subjects:
   name: {{ $sa }}
   namespace: {{ .Release.Namespace }}
 ---
-# Namespaced: read the Slack webhook Secret in the operator namespace only.
+{{- with .Values.operator.slackWebhookSecret }}
+---
+# Namespaced: read the one named Slack webhook Secret, nothing else. Rendered only when Slack is configured.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ $fullname }}-manager-role
-  namespace: {{ .Release.Namespace }}
+  name: {{ $fullname }}-slack-secret-reader
+  namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "tidewatch.labels" . | nindent 4 }}
+    {{- include "tidewatch.labels" $ | nindent 4 }}
 rules:
-{{- toYaml $nsRules | nindent 0 }}
+- apiGroups: [""]
+  resources: [secrets]
+  resourceNames: [{{ . | quote }}]
+  verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ $fullname }}-manager-secret-rolebinding
-  namespace: {{ .Release.Namespace }}
+  name: {{ $fullname }}-slack-secret-reader
+  namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "tidewatch.labels" . | nindent 4 }}
+    {{- include "tidewatch.labels" $ | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ $fullname }}-manager-role
+  name: {{ $fullname }}-slack-secret-reader
 subjects:
 - kind: ServiceAccount
   name: {{ $sa }}
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ $.Release.Namespace }}
+{{- end }}
 {{- if .Values.leaderElection.enabled }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

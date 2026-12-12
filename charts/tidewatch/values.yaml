@@ -28,11 +28,11 @@ operator:
   dryRun: false
   # --default-time-to-ready: assumed pod time-to-ready until startups are observed.
   defaultTimeToReady: 60s
-  # --slack-webhook-secret: Secret (same namespace, key "webhookUrl") holding the Slack webhook for Manual approval. Empty disables Slack.
+  # --slack-webhook-secret: Secret (same namespace, key "webhookUrl") holding the Slack webhook for Manual approval. Empty disables Slack. A Role limited to this one Secret is rendered only when set.
   slackWebhookSecret: ""
 
 agent:
-  # --llm-provider: "none" or "anthropic". The agent is disabled with "none".
+  # --llm-provider: "none", "anthropic" or "openai" (any OpenAI-compatible server; see llm.baseURL). The agent is disabled with "none".
   provider: none
   # --llm-model
   model: claude-sonnet-5-5
@@ -46,7 +46,7 @@ llm:
   # so the pod starts without the Secret (the agent stays disabled).
   existingSecret: tidewatch-llm
   key: apiKey
-  # Rendered as --llm-base-url only when non-empty. Requires an operator image that supports the flag.
+  # --llm-base-url for provider "openai", for example http://ollama.ollama:11434/v1. Empty means https://api.openai.com/v1. Rendered only when non-empty.
   baseURL: ""
 
 metrics:

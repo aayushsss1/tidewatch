@@ -759,6 +759,26 @@ var _ = Describe("Engine", func() {
 			Expect(statusOf("nolower").Decisions[0].IncidentID).To(BeEmpty())
 		})
 
+		It("refreshes override gauges and drops observed load while Prometheus is down", func() {
+			newPolicy(v1.ModeActive, nil)
+			newWorkload("stale", 2)
+			Expect(store.AddOverride(uidOf("stale"), override(inc1, 6))).To(Succeed())
+			Expect(store.AddPending(uidOf("stale"), pending("inc-9", 8, trough.Add(30*time.Minute)))).Error().NotTo(HaveOccurred())
+			eng.Step(ctx)
+			Expect(gaugeFor("tidewatch_override_active", "stale")).To(Equal(1.0))
+			Expect(gaugeFor("tidewatch_agent_pending_approvals", "stale")).To(Equal(1.0))
+			Expect(gaugeFor("tidewatch_observed_load", "stale")).To(BeNumerically(">", 0))
+
+			// The override and the proposal both lapse while Prometheus is unreachable.
+			q.readyErr = errors.New("down")
+			clk.Step(2 * time.Hour)
+			eng.Step(ctx)
+			Expect(gaugeFor("tidewatch_override_active", "stale")).To(Equal(0.0))
+			Expect(gaugeFor("tidewatch_agent_pending_approvals", "stale")).To(Equal(0.0))
+			Expect(gaugeFor("tidewatch_observed_load", "stale")).To(Equal(-1.0), "series must be deleted, not left stale")
+			Expect(gaugeFor("tidewatch_capacity_ratio", "stale")).To(Equal(-1.0))
+		})
+
 		It("still runs the enforcer on an override (maxReplicas clamps it)", func() {
 			newPolicy(v1.ModeActive, nil) // maxReplicas 50
 			newWorkload("clamped", 48)

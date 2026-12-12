@@ -17,8 +17,22 @@ All notable changes to Tidewatch are documented here. The format follows
 - Benchmark suite: a trace-driven simulator (`sim/`), the `tidewatch-bench` CLI, HPA, KEDA, rule-based and oracle baselines, a real-cluster run on kind, and a report generator with significance tests (`make bench`, `make bench-report`).
 - Helm chart (`charts/tidewatch`) with CRDs, RBAC, optional ServiceMonitor, and CI that lints, validates and installs it on kind.
 - OpenAI-compatible LLM provider (in addition to Anthropic) for the agent and the benchmark.
-- Operator metrics exposed in Prometheus format.
+- Operator metrics exposed in Prometheus format, including `tidewatch_blocked_decisions_total` (needed changes held or rejected by a guardrail, conflict or failed write).
 - Tag-driven release workflow (multi-arch image and Helm chart on GHCR, draft GitHub release with `install.yaml`, kubectl plugin archives and checksums) and a PR image build check.
+
+### Changed
+
+- `TidewatchEngineHeld` now alerts on blocked changes (`tidewatch_blocked_decisions_total`) instead of every held decision, so right-sized workloads no longer trigger it. The alert rules have `promtool test rules` unit tests in CI.
+- The chart renders the Slack Secret Role only when `operator.slackWebhookSecret` is set, limited to that Secret by `resourceNames`. The kustomize manifests no longer grant `get` on all Secrets; Slack access is an opt-in `slack_secret_role.yaml`.
+- `tidewatch-bench --provider openai` requires `--base-url`, and refuses api.openai.com without `--price-in`/`--price-out`, so a run cannot reach the paid API without a spend cap.
+- The OpenAI-compatible provider retries with `max_completion_tokens` when a server rejects `max_tokens`.
+- CI pins Helm and kind to explicit versions (kind with a SHA-256 check) and runs the benchmark report tests.
+
+### Fixed
+
+- `tidewatch_override_active`, `_override_replicas`, `_override_expiry_timestamp_seconds` and `tidewatch_agent_pending_approvals` are refreshed every tick, also while Prometheus is unreachable. `tidewatch_observed_load` and `tidewatch_capacity_ratio` are removed when there is no reading instead of keeping their last value.
+- With the NoMemory ablation the `episodeRefs` field of a proposal is ignored.
+- Documentation: `maxTotalReplicas` is a per-policy budget, only investigator skips emit `InvestigationSkipped` Events, the operator Deployment name in the log command, and the pre-release chart install now overrides the image.
 
 ## [0.1.0]
 

@@ -523,6 +523,7 @@ func TestOpenAIPricedRunNeedsCapAndCountsSpend(t *testing.T) {
 	var calls []plannedRun
 	rc := fakeRC(t, mf, &calls)
 	rc.Provider, rc.Model, rc.PriceIn, rc.PriceOut = providerOpenAI, "gpt-x", 1, 2
+	rc.BaseURL = "https://api.openai.com/v1"
 	rc.Configs = []string{cfgAgent}
 	err := execute(context.Background(), rc, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "--max-usd") || len(calls) != 0 {
@@ -639,5 +640,25 @@ func TestRowsForLeadColumns(t *testing.T) {
 		if r[pi] != "" || r[oi] != "" {
 			t.Errorf("no event: lead columns must be empty, got %q %q", r[pi], r[oi])
 		}
+	}
+}
+
+func TestOpenAIProviderCannotSilentlyHitThePaidAPI(t *testing.T) {
+	mf := fixture(t, "")
+	var calls []plannedRun
+	rc := fakeRC(t, mf, &calls)
+	rc.Provider, rc.Model = providerOpenAI, "gpt-y"
+	rc.Configs = []string{cfgAgent}
+
+	// No --base-url: refuse instead of defaulting to api.openai.com with no cap.
+	err := execute(context.Background(), rc, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "--base-url") || len(calls) != 0 {
+		t.Fatalf("empty base URL: err = %v, calls = %d", err, len(calls))
+	}
+	// Spelled out, the paid API still needs prices so --max-usd can count spend.
+	rc.BaseURL = "https://api.openai.com/v1"
+	err = execute(context.Background(), rc, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "--price-in") || len(calls) != 0 {
+		t.Fatalf("paid host without prices: err = %v, calls = %d", err, len(calls))
 	}
 }

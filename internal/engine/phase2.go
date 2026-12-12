@@ -111,9 +111,23 @@ func (e *Engine) decide(ctx context.Context, it *item, others int32) {
 func (e *Engine) finish(ctx context.Context, it *item) {
 	d := it.decision
 	decisionsTotal.WithLabelValues(string(d.Source), string(d.Verdict), it.tw.Namespace, it.tw.Name).Inc()
+	if isBlocked(d) {
+		blockedDecisionsTotal.WithLabelValues(it.tw.Namespace, it.tw.Name).Inc()
+	}
 	desiredReplicasGauge.WithLabelValues(it.tw.Namespace, it.tw.Name).Set(float64(d.Desired))
 	if !it.skipStatus {
 		e.writeStatus(ctx, it)
 	}
 	stepDuration.WithLabelValues(it.tw.Namespace, it.tw.Name).Observe(it.dur.Seconds())
+}
+
+// isBlocked reports a decision that held although the workload needs a change:
+// the guardrails, an HPA conflict or a failed scale write kept Final away from Desired. A hold
+// where Desired already equals the current count is the steady state, not blocked.
+// A deliberate pause is not counted either.
+func isBlocked(d v1.Decision) bool {
+	if d.Verdict != v1.VerdictHeld && d.Verdict != v1.VerdictRejected {
+		return false
+	}
+	return d.Desired != d.Final && !slices.Contains(d.Reasons, reasonPaused)
 }

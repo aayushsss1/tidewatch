@@ -7,7 +7,7 @@ The baseline is a deterministic, forecast-driven scaler, and it keeps running wh
 - **Triggers.** A workload raises a trigger when the forecast breaches capacity (`ForecastBreach`), load looks anomalous (`Anomaly`), forecast models disagree (`ModelDisagreement`), the workload restarts or rolls out (`WorkloadChange`), the ops notes announce something that is due (`ContextDue`), or every model forecasts under half of current capacity for the whole horizon (`OverProvisioned`). Triggers are detected by plain code; no LLM call happens until a trigger fires.
 - **Incidents.** Related triggers within a policy are grouped into one incident. If many workloads trigger at once the agent enters storm mode and investigates the storm once, instead of once per workload.
 - **Tools.** Ten read-only tools: `get_forecast`, `compare_forecasts`, `get_workload_state`, `get_events`, `get_rollout_history`, `get_decision_history`, `get_related_workloads`, `query_metrics`, `get_ops_notes` and `find_similar_episodes`. It finishes with one of two terminal tools: `propose_scaling` or `no_action`. Every tool result is capped at 4 KB, is scoped to the incident's workloads and namespaces, and is labelled as data. `query_metrics` runs PromQL range queries (range up to 24h, step at least 15s) and rejects any selector that lacks an equality `namespace` matcher for an incident namespace.
-- **Overrides.** A proposal is a `minReplicas` floor per workload with a start and an end (default 30 minutes, at most 2 hours; the start cannot be more than 2 hours ahead). It is stored in `TideWorkload.status.overrides`. The engine uses `max(baseline, override)` and then applies the usual guardrails, so an override is clamped by `maxReplicas`, `maxStep`, cooldown and the namespace total, and can never lower the baseline.
+- **Overrides.** A proposal is a `minReplicas` floor per workload with a start and an end (default 30 minutes, at most 2 hours; the start cannot be more than 2 hours ahead). It is stored in `TideWorkload.status.overrides`. The engine uses `max(baseline, override)` and then applies the usual guardrails, so an override is clamped by `maxReplicas`, `maxStep`, cooldown and the policy's `maxTotalReplicas` budget, and can never lower the baseline.
 - **Approval.** `spec.agent.approval` is `Manual` or `Auto`.
 - **Episodes.** When an incident ends the operator records it as a `TideEpisode`; the agent retrieves similar ones with `find_similar_episodes`. You can write one by hand (`source: manual`).
 - **Context.** `spec.agent.context.notes` (and an optional ConfigMap) carry ops notes such as "flash sale at 14:00 UTC, expect ~4x on frontend". For the `ContextDue` trigger to fire the note needs a time in an RFC 3339 form (`2026-12-01T14:00:00Z`) or `HH:MM UTC` / `HH:MM <IANA zone>`; a multiplier written as `4x`, `4×` or `x4` in the same line is used to estimate how big the surge is. Notes are limited to 2048 bytes.
@@ -57,9 +57,9 @@ With `--llm-provider=anthropic` and no key the operator logs `LLM provider requi
 --llm-provider=openai --llm-base-url=http://ollama.ollama:11434/v1 --llm-model=qwen3:32b
 ```
 
-Local models keep all data inside your network and cost nothing per token, but the model must support tool calling, and small models may fail to call tools reliably: a turn without a valid tool call ends the investigation with no proposal (see [Troubleshooting](troubleshooting.md)). The Helm chart passes `agent.provider` straight to `--llm-provider`; the chart README documents `none` and `anthropic`, but `openai` also works with `--set agent.provider=openai --set llm.baseURL=...` when the image supports it.
+Local models keep all data inside your network and cost nothing per token, but the model must support tool calling, and small models may fail to call tools reliably: a turn without a valid tool call ends the investigation with no proposal (see [Troubleshooting](troubleshooting.md)). The Helm chart passes `agent.provider` straight to `--llm-provider`; the chart accepts `none`, `anthropic` and `openai` (`--set agent.provider=openai --set llm.baseURL=http://ollama.ollama:11434/v1`). The `openai` provider sends `max_tokens` and, if a server answers that it wants `max_completion_tokens` instead (newer OpenAI models do), repeats the request with that field and keeps using it.
 
-The benchmark accepts the same servers: `tidewatch-bench run --provider openai --base-url http://localhost:11434/v1 --model qwen3:32b`. For a paid endpoint pass `--price-in` and `--price-out` (USD per million tokens) with `--max-usd`.
+The benchmark accepts the same servers: `tidewatch-bench run --provider openai --base-url http://localhost:11434/v1 --model qwen3:32b`. `--base-url` is required with this provider. For a paid endpoint (including `https://api.openai.com/v1`) pass `--price-in` and `--price-out` (USD per million tokens) with `--max-usd`.
 
 ## Manual vs Auto
 
@@ -87,6 +87,8 @@ Slack is **notification only**. Create an incoming webhook, store its URL in a S
 kubectl -n tidewatch-system create secret generic tidewatch-slack --from-literal=webhookUrl=<https://hooks.slack.com/...>
 helm upgrade tidewatch ./charts/tidewatch -n tidewatch-system --reuse-values --set operator.slackWebhookSecret=tidewatch-slack
 ```
+
+The chart then also creates a Role that lets the operator `get` that one Secret (and no other). Without `operator.slackWebhookSecret` the operator has no Secret access. With plain kustomize manifests, enable `slack_secret_role.yaml` and `slack_secret_role_binding.yaml` in `config/rbac/kustomization.yaml` and pass `--slack-webhook-secret`.
 
 The webhook URL is read once at startup (restart the operator after changing it). Tidewatch posts a message when:
 

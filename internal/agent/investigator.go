@@ -294,7 +294,7 @@ func (iv *Investigator) conclude(
 	ctx context.Context, inc *Incident, pol *v1.TidePolicy, snaps map[types.UID]engine.Snapshot,
 	final llm.ToolCall, res Result, now time.Time,
 ) Result {
-	prop, noAct, perr := tools.ParseFinal(final)
+	prop, noAct, perr := tools.ParseFinalWith(final, iv.Ablations.NoMemory)
 	switch {
 	case perr != nil:
 		logf.FromContext(ctx).WithName("agent").Info("Invalid final call", "incident", inc.ID, "error", perr.Error())
