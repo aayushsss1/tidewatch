@@ -104,6 +104,10 @@ Tidewatch with HPA, KEDA, a regex rule over the ops note, and an oracle on Azure
 Methodology, scenarios, threats to validity and how to reproduce are in [docs/benchmarks](docs/benchmarks/README.md).
 Results will be published there after the first full run with the agent; no numbers are claimed yet.
 
+![How each free config tracked the w1-cascade-4x-slow surge on the frontend workload](docs/benchmarks/figures/replay-w1-cascade-4x-slow.png)
+
+*One scenario, step by step: `w1-cascade-4x-slow` (4x surge at 08:00 UTC, 180s pod startup, matched guardrails, frontend workload; the ops note is published at 07:30). The grey line is offered load and the coloured step line is each config's ready capacity; red shading marks breach minutes. HPA and KEDA-Prometheus add capacity only after the load rises and breach for about six minutes; `tidewatch-baseline` raises capacity a little at about 07:36 on its forecast but still breaches for five; `keda-cron` and `regex-rule` add capacity before the surge (about 07:47 and 07:56) and do not breach, `keda-cron` at the cost of holding a large surplus until 09:30. The oracle is the upper bound: it adds just enough capacity, just in time. There is no agent in this figure; the `tidewatch-agent` config can be added with an API key or a local model.*
+
 ## Project status
 
 Tidewatch is alpha. The operator, forecasting engine, guardrails, agent, episodes, kubectl plugin, Helm chart and benchmark suite are implemented; v0.1.0 is not yet released. Changes are tracked in the [CHANGELOG](CHANGELOG.md) and the release process is in [RELEASING](RELEASING.md).

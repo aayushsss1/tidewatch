@@ -123,6 +123,25 @@ bench-report: ## Render a benchmark report: make bench-report CSV=bin/bench/resu
 		"$(BENCH_VENV)/bin/pip" install -q -r scripts/bench/requirements.txt && cp scripts/bench/requirements.txt "$(BENCH_VENV)/.requirements.installed"; fi
 	"$(BENCH_VENV)/bin/python" scripts/bench/report.py "$(CSV)" --out "$(if $(filter command line,$(origin OUT)),$(OUT),$(REPORT_OUT))"
 
+# Replay figure: one scenario, every free config, per-step timelines rendered as small multiples.
+# The default is a slow-start cascade, where the configs differ visibly. Needs the Azure cache
+# (scripts/bench/fetch-azure2019.sh). Add the agent by running it separately with --timeline.
+SCENARIO ?= w1-cascade-4x-slow
+REPLAY_OUT ?= bin/replay-$(SCENARIO)
+REPLAY_CONFIGS = hpa,keda-prometheus,keda-cron,tidewatch-baseline,regex-rule,oracle
+
+.PHONY: bench-replay
+bench-replay: build-bench setup-envtest ## Replay figure for one scenario (free, no agent): make bench-replay SCENARIO=w1-cascade-4x-slow -> docs/benchmarks/figures/replay-<scenario>.png.
+	rm -rf "$(REPLAY_OUT)"
+	$(BENCH_ENV) bin/tidewatch-bench run --matrix sim/matrices/headline.yaml --out "$(REPLAY_OUT)" \
+		--provider scripted --only "headline/$(SCENARIO)" --config $(REPLAY_CONFIGS) --guardrails matched --timeline
+	@test -x "$(BENCH_VENV)/bin/python" || python3 -m venv "$(BENCH_VENV)"
+	@if ! cmp -s scripts/bench/requirements.txt "$(BENCH_VENV)/.requirements.installed"; then \
+		"$(BENCH_VENV)/bin/pip" install -q -r scripts/bench/requirements.txt && cp scripts/bench/requirements.txt "$(BENCH_VENV)/.requirements.installed"; fi
+	@mkdir -p docs/benchmarks/figures
+	"$(BENCH_VENV)/bin/python" scripts/bench/replay.py "$(REPLAY_OUT)/timelines" --scenario "$(SCENARIO)" \
+		--scenario-file "sim/scenarios/headline/$(SCENARIO).yaml" --out "docs/benchmarks/figures/replay-$(SCENARIO).png"
+
 ##@ Plugin
 
 .PHONY: build-plugin
