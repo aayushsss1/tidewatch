@@ -662,3 +662,30 @@ func TestOpenAIProviderCannotSilentlyHitThePaidAPI(t *testing.T) {
 		t.Fatalf("paid host without prices: err = %v, calls = %d", err, len(calls))
 	}
 }
+
+func TestIsLocalHost(t *testing.T) {
+	for h, want := range map[string]bool{
+		"localhost": true, "127.0.0.1": true, "10.1.2.3": true, "ollama": true, "ollama.ollama.svc": true,
+		"api.openai.com": false, "API.OpenAI.com": false, "api.openai.com.": false,
+		"example.com": false, "8.8.8.8": false,
+	} {
+		if got := isLocalHost(h); got != want {
+			t.Errorf("isLocalHost(%q) = %v, want %v", h, got, want)
+		}
+	}
+}
+
+func TestOpenAIPaidHostSpellingsNeedPrices(t *testing.T) {
+	mf := fixture(t, "")
+	var calls []plannedRun
+	rc := fakeRC(t, mf, &calls)
+	rc.Provider, rc.Model = providerOpenAI, "gpt-y"
+	rc.Configs = []string{cfgAgent}
+	for _, u := range []string{"https://api.openai.com./v1", "https://API.OPENAI.COM:443/v1", "https://llm.example.com/v1"} {
+		rc.BaseURL = u
+		err := execute(context.Background(), rc, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "--price-in") || len(calls) != 0 {
+			t.Errorf("%s: err = %v, calls = %d", u, err, len(calls))
+		}
+	}
+}

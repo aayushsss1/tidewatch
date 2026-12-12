@@ -54,3 +54,15 @@ tests:
       - eval_time: 45m
         alertname: TidewatchEngineHeld
         exp_alerts: []
+
+  # A workload pinned at minReplicas or maxReplicas holds at the bound; the
+  # engine does not count that as blocked, so no blocked series exists.
+  - name: workload pinned at a bound does not alert
+    interval: 1m
+    input_series:
+      - series: 'tidewatch_decisions_total{source="baseline",verdict="held",namespace="shop",workload="pinned-deploy"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: TidewatchEngineHeld
+        exp_alerts: []

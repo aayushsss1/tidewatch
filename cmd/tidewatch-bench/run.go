@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -140,13 +141,29 @@ func (rc *runConfig) provider() (llm.Provider, error) {
 		}
 		if u, err := url.Parse(rc.BaseURL); err != nil || u.Host == "" {
 			return nil, fmt.Errorf("--base-url %q is not a valid URL", rc.BaseURL)
-		} else if strings.EqualFold(u.Hostname(), "api.openai.com") && rc.PriceIn <= 0 && rc.PriceOut <= 0 {
-			return nil, errors.New("api.openai.com is a paid API: pass --price-in and --price-out (USD per million tokens) " +
-				"so the spend cap can count cost, and --max-usd")
+		} else if !isLocalHost(u.Hostname()) && rc.PriceIn <= 0 && rc.PriceOut <= 0 {
+			return nil, fmt.Errorf("%s is not a local server and may be a paid API: pass --price-in and --price-out "+
+				"(USD per million tokens) so the spend cap can count cost, and --max-usd", u.Hostname())
 		}
 		return openai.New(rc.key, rc.Model, openai.WithBaseURL(rc.BaseURL)), nil
 	}
 	return nil, fmt.Errorf("--provider %q: want anthropic, openai or scripted", rc.Provider)
+}
+
+// isLocalHost reports hosts that cannot be a paid hosted API: loopback names and
+// addresses, private and link-local IPs, and single-label or cluster-internal names
+// (for example ollama.ollama.svc). Case and a trailing dot are normalised.
+func isLocalHost(host string) bool {
+	h := strings.TrimSuffix(strings.ToLower(host), ".")
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") || !strings.Contains(h, ".") ||
+		strings.HasSuffix(h, ".svc") || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") ||
+		strings.HasSuffix(h, ".cluster.local") {
+		return true
+	}
+	if ip, err := netip.ParseAddr(h); err == nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+	}
+	return false
 }
 
 // paidProvider builds the provider and, for the paid one, insists on a spend cap.

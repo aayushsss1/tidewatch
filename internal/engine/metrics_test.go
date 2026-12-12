@@ -67,6 +67,8 @@ func TestIsBlocked(t *testing.T) {
 		d    v1.Decision
 		want bool
 	}{
+		{"pinned at minReplicas", v1.Decision{Verdict: v1.VerdictHeld, Desired: 1, Final: 3, Reasons: []string{reasonBounds}}, false},
+		{"pinned at maxReplicas", v1.Decision{Verdict: v1.VerdictHeld, Desired: 90, Final: 10, Reasons: []string{reasonBounds}}, false},
 		{"steady state hold", v1.Decision{Verdict: v1.VerdictHeld, Desired: 4, Final: 4}, false},
 		{"scale-up held by a guardrail", v1.Decision{Verdict: v1.VerdictHeld, Desired: 8, Final: 4, Reasons: []string{reasonCooldown}}, true},
 		{"failed write", v1.Decision{Verdict: v1.VerdictHeld, Desired: 8, Final: 4, Reasons: []string{reasonScaleFailed}}, true},
@@ -77,8 +79,29 @@ func TestIsBlocked(t *testing.T) {
 		{"shadow", v1.Decision{Verdict: v1.VerdictShadow, Desired: 8, Final: 8}, false},
 	}
 	for _, c := range cases {
-		if got := isBlocked(c.d); got != c.want {
+		if got := isBlocked(c.d, 3, 10, true); got != c.want {
 			t.Errorf("%s: isBlocked = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A workload held at a bound by the real enforcer must not count as blocked.
+func TestIsBlocked_PinnedAtBoundsThroughEnforce(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		current, wanted int32
+	}{
+		{"pinned at min", 3, 1},
+		{"pinned at max", 10, 40},
+	} {
+		in := enfIn(c.current, c.wanted)
+		in.Config.MinReplicas, in.Config.MaxReplicas = 3, 10
+		d := Enforce(in).Decision
+		if d.Verdict != v1.VerdictHeld {
+			t.Fatalf("%s: verdict %s, want held", c.name, d.Verdict)
+		}
+		if isBlocked(d, 3, 10, true) {
+			t.Errorf("%s: counted as blocked: %+v", c.name, d)
 		}
 	}
 }
