@@ -5,7 +5,7 @@ Start with the TideWorkload. Its `conditions`, `decisions[].reasons` and `lastAc
 ```sh
 kubectl get tideworkload <name> -n <ns> -o yaml
 kubectl get tidepolicy <name> -n <policy-ns> -o yaml     # status.conditions, selectedWorkloads
-kubectl -n tidewatch-system logs deploy/<release>-tidewatch   # operator logs
+kubectl -n tidewatch-system logs deploy/tidewatch   # operator logs (the Deployment is named after the release; with the documented `helm install tidewatch`, it is `tidewatch`)
 kubectl get events -n <ns> --field-selector involvedObject.kind=TideWorkload
 ```
 
@@ -53,7 +53,7 @@ Check in this order.
 
 ### Skipped investigations
 
-A skipped investigation emits an `InvestigationSkipped` Event on the workloads and increments `tidewatch_agent_investigations_total` with a `result="skipped_..."` label.
+Every skipped investigation increments `tidewatch_agent_investigations_total` with a `result="skipped_..."` label. The investigator skips (`skipped_budget_exhausted`, `skipped_provider_unavailable`, `skipped_too_late`) also emit an `InvestigationSkipped` Event on the workloads. `skipped_no_provider`, `skipped_agent_disabled` and `skipped_policy_unavailable` are decided before an investigation starts and are visible only in the metric.
 
 | Result | Cause | Fix |
 | --- | --- | --- |

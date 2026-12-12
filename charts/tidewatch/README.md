@@ -11,10 +11,12 @@ helm install tidewatch oci://ghcr.io/aayushsss1/charts/tidewatch --version 0.1.0
   -n tidewatch-system --create-namespace
 ```
 
-Until then, install from a checkout of the repository:
+Until then, install from a checkout of the repository. The default image tag does not exist yet, so point the chart at an image you built and pushed (or loaded into your cluster, for example with `kind load docker-image`):
 
 ```sh
-helm install tidewatch ./charts/tidewatch -n tidewatch-system --create-namespace
+docker build -t <your-image>:<tag> .
+helm install tidewatch ./charts/tidewatch -n tidewatch-system --create-namespace \
+  --set image.repository=<your-image> --set image.tag=<tag>
 ```
 
 CRDs live in `crds/`, so Helm installs them once and never upgrades or deletes them. Apply CRD changes yourself (`kubectl apply -f charts/tidewatch/crds`) on upgrade.
@@ -41,14 +43,14 @@ helm upgrade tidewatch ./charts/tidewatch -n tidewatch-system --set agent.provid
 | `operator.workers` | `8` | `--workers`. |
 | `operator.dryRun` | `false` | `--dry-run`: never write the scale subresource. |
 | `operator.defaultTimeToReady` | `60s` | `--default-time-to-ready`. |
-| `operator.slackWebhookSecret` | `""` | `--slack-webhook-secret`: Secret with key `webhookUrl`. |
-| `agent.provider` | `none` | `--llm-provider` (`none` or `anthropic`). |
+| `operator.slackWebhookSecret` | `""` | `--slack-webhook-secret`: Secret with key `webhookUrl`. When set, the chart also renders a Role that can `get` only that one Secret; when empty, the operator has no Secret access. |
+| `agent.provider` | `none` | `--llm-provider`: `none`, `anthropic` or `openai` (any OpenAI-compatible server with tool calling; set `llm.baseURL` for a non-default server). |
 | `agent.model` | `claude-sonnet-5-5` | `--llm-model`. |
 | `agent.workers` | `4` | `--agent-workers`. |
 | `agent.tokenBudgetPerHour` | `200000` | `--agent-token-budget-per-hour`. |
 | `llm.existingSecret` | `tidewatch-llm` | Secret read into `TIDEWATCH_LLM_API_KEY` (optional reference). |
 | `llm.key` | `apiKey` | Key within that Secret. |
-| `llm.baseURL` | `""` | `--llm-base-url`, rendered only when set. The operator image must support this flag. |
+| `llm.baseURL` | `""` | `--llm-base-url` for `agent.provider=openai` (for example `http://ollama.ollama:11434/v1`); empty means `https://api.openai.com/v1`. Rendered only when set. |
 | `metrics.enabled` | `true` | Serve metrics and render the Service. |
 | `metrics.port` | `8443` | Metrics port. |
 | `metrics.secure` | `true` | HTTPS with token auth (`--metrics-secure`). |
