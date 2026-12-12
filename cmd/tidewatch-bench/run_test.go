@@ -523,6 +523,7 @@ func TestOpenAIPricedRunNeedsCapAndCountsSpend(t *testing.T) {
 	var calls []plannedRun
 	rc := fakeRC(t, mf, &calls)
 	rc.Provider, rc.Model, rc.PriceIn, rc.PriceOut = providerOpenAI, "gpt-x", 1, 2
+	rc.BaseURL = "https://api.openai.com/v1"
 	rc.Configs = []string{cfgAgent}
 	err := execute(context.Background(), rc, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "--max-usd") || len(calls) != 0 {
@@ -638,6 +639,54 @@ func TestRowsForLeadColumns(t *testing.T) {
 	for _, r := range rowsFor(sc, hpaRun, 1, res, 0, 0) {
 		if r[pi] != "" || r[oi] != "" {
 			t.Errorf("no event: lead columns must be empty, got %q %q", r[pi], r[oi])
+		}
+	}
+}
+
+func TestOpenAIProviderCannotSilentlyHitThePaidAPI(t *testing.T) {
+	mf := fixture(t, "")
+	var calls []plannedRun
+	rc := fakeRC(t, mf, &calls)
+	rc.Provider, rc.Model = providerOpenAI, "gpt-y"
+	rc.Configs = []string{cfgAgent}
+
+	// No --base-url: refuse instead of defaulting to api.openai.com with no cap.
+	err := execute(context.Background(), rc, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "--base-url") || len(calls) != 0 {
+		t.Fatalf("empty base URL: err = %v, calls = %d", err, len(calls))
+	}
+	// Spelled out, the paid API still needs prices so --max-usd can count spend.
+	rc.BaseURL = "https://api.openai.com/v1"
+	err = execute(context.Background(), rc, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "--price-in") || len(calls) != 0 {
+		t.Fatalf("paid host without prices: err = %v, calls = %d", err, len(calls))
+	}
+}
+
+func TestIsLocalHost(t *testing.T) {
+	for h, want := range map[string]bool{
+		"localhost": true, "127.0.0.1": true, "10.1.2.3": true, "ollama": true, "ollama.ollama.svc": true,
+		"api.openai.com": false, "API.OpenAI.com": false, "api.openai.com.": false,
+		"example.com": false, "8.8.8.8": false,
+	} {
+		if got := isLocalHost(h); got != want {
+			t.Errorf("isLocalHost(%q) = %v, want %v", h, got, want)
+		}
+	}
+}
+
+func TestOpenAIPaidHostSpellingsNeedPrices(t *testing.T) {
+	mf := fixture(t, "")
+	var calls []plannedRun
+	rc := fakeRC(t, mf, &calls)
+	rc.Provider, rc.Model = providerOpenAI, "gpt-y"
+	rc.Configs = []string{cfgAgent}
+	urls := []string{"https://api.openai.com./v1", "https://API.OPENAI.COM:443/v1", "https://llm.example.com/v1"}
+	for _, u := range urls {
+		rc.BaseURL = u
+		err := execute(context.Background(), rc, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "--price-in") || len(calls) != 0 {
+			t.Errorf("%s: err = %v, calls = %d", u, err, len(calls))
 		}
 	}
 }

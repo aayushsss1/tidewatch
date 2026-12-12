@@ -267,22 +267,29 @@ func (e *Engine) prepare(ctx context.Context, tw *v1.TideWorkload) *item {
 		if !apierrors.IsNotFound(err) {
 			log.Error(err, "Getting policy")
 		}
+		e.publishUnread(tw)
 		return nil
 	}
 	step, horizon, history, season, window := forecastParams(pol.Spec.Forecasting)
 	st := e.stateFor(tw)
 	wall := e.clock.Now()
 	if !st.lastRun.IsZero() && wall.Before(st.lastRun.Add(step)) {
+		// Not due: observed load and capacity ratio are still the last step's reading,
+		// which is current within one step, so they stay. Override state can change
+		// between steps (an override ends, a proposal expires), so refresh it.
+		e.publishOverrideState(tw, wall.Truncate(step))
 		return nil
 	}
 
 	target, ok := e.fetchTarget(ctx, tw)
 	if !ok {
+		e.publishUnread(tw)
 		return nil
 	}
 	scale, err := e.scale.Get(ctx, target)
 	if err != nil {
 		log.Error(err, "Reading scale")
+		e.publishUnread(tw)
 		return nil
 	}
 	started := time.Now()
@@ -298,7 +305,10 @@ func (e *Engine) prepare(ctx context.Context, tw *v1.TideWorkload) *item {
 		tw: tw, pol: &pol, target: target, st: st, scale: scale, step: step, horizon: horizon,
 		now: wall.Truncate(step), actual: math.NaN(),
 	}
-	defer func() { it.dur = time.Since(started) }()
+	defer func() {
+		it.dur = time.Since(started)
+		e.publishLiveState(it)
+	}()
 	it.events, st.events = st.events, nil
 	e.consumeAnnotations(ctx, it)
 	if e.ov != nil { // decisions recorded by the agent investigator, oldest first
@@ -482,4 +492,43 @@ func (e *Engine) recordPhase1Metrics(it *item) {
 	if !math.IsNaN(it.actual) {
 		observedLoadGauge.WithLabelValues(ns, name).Set(it.actual)
 	}
+}
+
+// publishLiveState refreshes the gauges that must track reality on every tick,
+// including ticks that end early (Prometheus down, no data, invalid config).
+// Without a reading, observed load and capacity ratio are deleted rather than
+// left at their last value: a stale line looks healthy and a stale ratio keeps
+// the capacity alert firing. Grafana draws a gap and PromQL treats the series
+// as absent.
+func (e *Engine) publishLiveState(it *item) {
+	if math.IsNaN(it.actual) {
+		dropLoadGauges(it.tw)
+	}
+	e.publishOverrideState(it.tw, it.now)
+}
+
+// publishUnread is publishLiveState for ticks that end before an item exists
+// (policy missing, target or scale unreadable): there is no reading this tick.
+func (e *Engine) publishUnread(tw *v1.TideWorkload) {
+	dropLoadGauges(tw)
+	e.publishOverrideState(tw, e.clock.Now())
+}
+
+func dropLoadGauges(tw *v1.TideWorkload) {
+	observedLoadGauge.DeleteLabelValues(tw.Namespace, tw.Name)
+	capacityRatioGauge.DeleteLabelValues(tw.Namespace, tw.Name)
+}
+
+// publishOverrideState sets the override and pending-approval gauges from the store.
+func (e *Engine) publishOverrideState(tw *v1.TideWorkload, now time.Time) {
+	if e.ov == nil {
+		return
+	}
+	_, pend, _ := e.ov.Snapshot(tw.UID)
+	minRep, top := e.ov.Active(tw.UID, now)
+	var endT time.Time
+	if top != nil {
+		endT = top.End.Time
+	}
+	recordOverrideMetrics(tw.Namespace, tw.Name, minRep, endT, top != nil, len(pend))
 }

@@ -75,6 +75,14 @@ func (s *notFoundScale) Set(context.Context, workload.Target, int32) error {
 	return apierrors.NewNotFound(schema.GroupResource{Resource: "deployments"}, "gone")
 }
 
+// errScale fails every read, as when the target cannot be fetched.
+type errScale struct{}
+
+func (errScale) Get(context.Context, workload.Target) (workload.ScaleState, error) {
+	return workload.ScaleState{}, errors.New("boom")
+}
+func (errScale) Set(context.Context, workload.Target, int32) error { return nil }
+
 // loadQuerier serves load(t) sampled on the requested grid.
 type loadQuerier struct {
 	load     func(t time.Time) float64
@@ -757,6 +765,44 @@ var _ = Describe("Engine", func() {
 			Expect(replicasOf("nolower")).To(Equal(int32(10)))
 			Expect(statusOf("nolower").Decisions[0].Source).To(Equal(v1.SourceBaseline))
 			Expect(statusOf("nolower").Decisions[0].IncidentID).To(BeEmpty())
+		})
+
+		It("refreshes override gauges and drops observed load while Prometheus is down", func() {
+			newPolicy(v1.ModeActive, nil)
+			newWorkload("stale", 2)
+			Expect(store.AddOverride(uidOf("stale"), override(inc1, 6))).To(Succeed())
+			Expect(store.AddPending(uidOf("stale"), pending("inc-9", 8, trough.Add(30*time.Minute)))).Error().NotTo(HaveOccurred())
+			eng.Step(ctx)
+			Expect(gaugeFor("tidewatch_override_active", "stale")).To(Equal(1.0))
+			Expect(gaugeFor("tidewatch_agent_pending_approvals", "stale")).To(Equal(1.0))
+			Expect(gaugeFor("tidewatch_observed_load", "stale")).To(BeNumerically(">", 0))
+
+			// The override and the proposal both lapse while Prometheus is unreachable.
+			q.readyErr = errors.New("down")
+			clk.Step(2 * time.Hour)
+			eng.Step(ctx)
+			Expect(gaugeFor("tidewatch_override_active", "stale")).To(Equal(0.0))
+			Expect(gaugeFor("tidewatch_agent_pending_approvals", "stale")).To(Equal(0.0))
+			Expect(gaugeFor("tidewatch_observed_load", "stale")).To(Equal(-1.0), "series must be deleted, not left stale")
+			Expect(gaugeFor("tidewatch_capacity_ratio", "stale")).To(Equal(-1.0))
+		})
+
+		It("refreshes gauges when the scale read fails before an item exists", func() {
+			newPolicy(v1.ModeActive, nil)
+			newWorkload("early", 2)
+			Expect(store.AddOverride(uidOf("early"), override(inc1, 6))).To(Succeed())
+			eng.Step(ctx)
+			Expect(gaugeFor("tidewatch_override_active", "early")).To(Equal(1.0))
+			Expect(gaugeFor("tidewatch_observed_load", "early")).To(BeNumerically(">", 0))
+
+			broken := New(k8sClient, Options{
+				Clock: clk, Overrides: store, Scale: errScale{}, DefaultTimeToReady: 5 * time.Minute,
+				PromFactory: func(string, time.Duration) (prom.Querier, error) { return q, nil },
+			})
+			clk.Step(2 * time.Hour) // the override has ended
+			broken.Step(ctx)
+			Expect(gaugeFor("tidewatch_override_active", "early")).To(Equal(0.0))
+			Expect(gaugeFor("tidewatch_observed_load", "early")).To(Equal(-1.0))
 		})
 
 		It("still runs the enforcer on an override (maxReplicas clamps it)", func() {

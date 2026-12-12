@@ -56,14 +56,14 @@ spec:
         runbook_url: {{ .Values.prometheusRule.runbookBaseURL }}#tidewatchenginestalled
     - alert: TidewatchEngineHeld
       expr: |-
-        sum by (namespace, workload) (rate(tidewatch_decisions_total{verdict=~"held|rejected"}[10m]))
+        sum by (namespace, workload) (rate(tidewatch_blocked_decisions_total[10m]))
         / sum by (namespace, workload) (rate(tidewatch_decisions_total[10m])) > {{ $t.heldRatio }}
       for: {{ $t.heldFor }}
       labels:
         severity: warning
       annotations:
-        summary: Most decisions for {{ "{{ $labels.namespace }}/{{ $labels.workload }}" }} are held or rejected
-        description: More than {{ mulf $t.heldRatio 100 }}% of decisions for {{ "{{ $labels.namespace }}/{{ $labels.workload }}" }} were held or rejected for {{ $t.heldFor }}. Scale writes may be failing or a guardrail blocks every step.
+        summary: Most scaling changes for {{ "{{ $labels.namespace }}/{{ $labels.workload }}" }} are blocked
+        description: More than {{ mulf $t.heldRatio 100 }}% of decisions for {{ "{{ $labels.namespace }}/{{ $labels.workload }}" }} needed a replica change that was blocked, for {{ $t.heldFor }}. Scale writes may be failing, an HPA may conflict, or a guardrail blocks every step. Workloads that are already right-sized do not count.
         runbook_url: {{ .Values.prometheusRule.runbookBaseURL }}#tidewatchengineheld
     - alert: TidewatchAgentBudgetExhausted
       expr: sum(increase(tidewatch_agent_investigations_total{result="skipped_budget_exhausted"}[15m])) > 0

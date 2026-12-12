@@ -19,9 +19,10 @@ jobs:
           persist-credentials: false
 
       - name: Install Helm
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
-          helm version
+        # The action verifies the download against Helm's published checksum.
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.18.6
 
       - name: Helm lint
         run: |
@@ -46,6 +47,11 @@ jobs:
           helm template tidewatch charts/tidewatch --set prometheusRule.enabled=true \
             --show-only templates/prometheusrule.yaml | yq '.spec' > "$RUNNER_TEMP/rules.yaml"
           promtool check rules "$RUNNER_TEMP/rules.yaml"
+
+      - name: Unit-test alert rules with promtool
+        run: |
+          cp charts/tidewatch/tests/prometheusrule_test.yaml "$RUNNER_TEMP/"
+          promtool test rules "$RUNNER_TEMP/prometheusrule_test.yaml"
 
       - name: Check chart CRDs and RBAC match config/
         run: |
@@ -75,16 +81,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install the latest version of kind
+      - name: Install kind v0.30.0
         run: |
-          curl -Lo ./kind https://kind.sigs.k8s.io/dl/latest/kind-linux-amd64
+          curl -fsSLo ./kind https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64
+          echo "517ab7fc89ddeed5fa65abf71530d90648d9638ef0c4cde22c2c11f8097b8889  kind" | sha256sum -c -
           chmod +x ./kind
           sudo mv ./kind /usr/local/bin/kind
 
       - name: Install Helm
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
-          helm version
+        # The action verifies the download against Helm's published checksum.
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.18.6
 
       - name: Build the operator image
         run: docker build -t tidewatch:chart-test .

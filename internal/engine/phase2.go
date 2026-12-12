@@ -111,9 +111,29 @@ func (e *Engine) decide(ctx context.Context, it *item, others int32) {
 func (e *Engine) finish(ctx context.Context, it *item) {
 	d := it.decision
 	decisionsTotal.WithLabelValues(string(d.Source), string(d.Verdict), it.tw.Namespace, it.tw.Name).Inc()
+	if isBlocked(d, it.cfg.MinReplicas, it.cfg.MaxReplicas, it.cfgOK) {
+		blockedDecisionsTotal.WithLabelValues(it.tw.Namespace, it.tw.Name).Inc()
+	}
 	desiredReplicasGauge.WithLabelValues(it.tw.Namespace, it.tw.Name).Set(float64(d.Desired))
 	if !it.skipStatus {
 		e.writeStatus(ctx, it)
 	}
 	stepDuration.WithLabelValues(it.tw.Namespace, it.tw.Name).Observe(it.dur.Seconds())
+}
+
+// isBlocked reports a decision that held although the workload needs a change:
+// the guardrails, an HPA conflict or a failed scale write kept Final away from Desired. A hold
+// where Desired already equals the current count is the steady state, not blocked.
+// A deliberate pause is not counted either.
+func isBlocked(d v1.Decision, minRep, maxRep int32, bounded bool) bool {
+	if d.Verdict != v1.VerdictHeld && d.Verdict != v1.VerdictRejected {
+		return false
+	}
+	want := d.Desired
+	if bounded {
+		// A workload pinned at minReplicas or maxReplicas holds at the bound while the raw
+		// desired count lies outside it. That is the policy working, not a blocked change.
+		want = min(max(want, minRep), maxRep)
+	}
+	return want != d.Final && !slices.Contains(d.Reasons, reasonPaused)
 }

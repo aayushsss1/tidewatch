@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aayushsss1/tidewatch/pkg/llm"
@@ -36,6 +37,9 @@ type provider struct {
 	model   string
 	client  *http.Client
 	backoff time.Duration
+	// completionTokens is set once the server has rejected max_tokens in favour of
+	// max_completion_tokens (OpenAI's newer models do); later requests use it directly.
+	completionTokens atomic.Bool
 }
 
 // Option customises New.
@@ -84,6 +88,8 @@ type chatRequest struct {
 	Tools      []chatTool    `json:"tools,omitempty"`
 	ToolChoice string        `json:"tool_choice,omitempty"`
 	MaxTokens  int           `json:"max_tokens,omitempty"`
+	// MaxCompletionTokens replaces MaxTokens for servers that reject the latter.
+	MaxCompletionTokens int `json:"max_completion_tokens,omitempty"`
 }
 
 type chatMessage struct {
@@ -154,12 +160,7 @@ func (p *provider) Turn(ctx context.Context, req llm.TurnRequest) (llm.TurnRespo
 		// is not supported by every server.
 		cr.ToolChoice = "auto"
 	}
-	body, err := json.Marshal(cr)
-	if err != nil {
-		return llm.TurnResponse{}, fmt.Errorf("openai: encode request: %w", err)
-	}
-
-	raw, err := p.post(ctx, body)
+	raw, err := p.send(ctx, cr)
 	if err != nil {
 		return llm.TurnResponse{}, err
 	}
@@ -188,6 +189,37 @@ func (p *provider) Turn(ctx context.Context, req llm.TurnRequest) (llm.TurnRespo
 	// A reply cut off by the token limit may carry a truncated tool call; it is
 	// dropped above so the loop treats the turn as no_tool_call.
 	return out, nil
+}
+
+// send posts the request. Some models reject max_tokens and ask for
+// max_completion_tokens; on that exact 400 the request is re-sent once with the
+// other field, and the choice is remembered so later turns do not pay the retry.
+func (p *provider) send(ctx context.Context, cr chatRequest) ([]byte, error) {
+	encode := func() ([]byte, error) {
+		if p.completionTokens.Load() {
+			cr.MaxCompletionTokens, cr.MaxTokens = cr.MaxCompletionTokens+cr.MaxTokens, 0
+		}
+		b, err := json.Marshal(cr)
+		if err != nil {
+			return nil, fmt.Errorf("openai: encode request: %w", err)
+		}
+		return b, nil
+	}
+	body, err := encode()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := p.post(ctx, body)
+	var se *statusError
+	if errors.As(err, &se) && se.status == http.StatusBadRequest && cr.MaxTokens > 0 &&
+		strings.Contains(se.msg, "max_completion_tokens") {
+		p.completionTokens.Store(true)
+		if body, err = encode(); err != nil {
+			return nil, err
+		}
+		return p.post(ctx, body)
+	}
+	return raw, err
 }
 
 // parseArgs turns the arguments string into a JSON value. Models sometimes
@@ -310,6 +342,16 @@ func scrub(err error, key string) error {
 	return errors.New(strings.ReplaceAll(err.Error(), key, "[redacted]"))
 }
 
+// statusError is a non-2xx reply with the server's own message.
+type statusError struct {
+	status int
+	msg    string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("openai: %d %s: %s", e.status, http.StatusText(e.status), e.msg)
+}
+
 // apiError formats a non-2xx reply with the server's own message.
 func apiError(status int, raw []byte) error {
 	var e struct {
@@ -327,5 +369,5 @@ func apiError(status int, raw []byte) error {
 	if len(msg) > maxErrBody {
 		msg = msg[:maxErrBody] + "…"
 	}
-	return fmt.Errorf("openai: %d %s: %s", status, http.StatusText(status), msg)
+	return &statusError{status: status, msg: msg}
 }

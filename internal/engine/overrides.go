@@ -139,13 +139,7 @@ func (e *Engine) sampleOverrides(it *item) {
 	st, uid := it.st, it.tw.UID
 	baselineOnlyGauge.WithLabelValues(it.tw.Namespace, it.tw.Name).Set(float64(it.baselineReplicas))
 
-	ovs, pend, _ := e.ov.Snapshot(uid)
-	minRep, top := e.ov.Active(uid, it.now)
-	var endT time.Time
-	if top != nil {
-		endT = top.End.Time
-	}
-	recordOverrideMetrics(it.tw.Namespace, it.tw.Name, minRep, endT, top != nil, len(pend))
+	ovs, _, _ := e.ov.Snapshot(uid)
 	var active []*track
 	for _, o := range ovs {
 		if o.Start.After(it.now) || !o.End.After(it.now) {

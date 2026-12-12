@@ -31,6 +31,10 @@ var (
 		Name: "tidewatch_decisions_total",
 		Help: "Scaling decisions by source and verdict.",
 	}, append([]string{"source", "verdict"}, wlLabels...))
+	blockedDecisionsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "tidewatch_blocked_decisions_total",
+		Help: "Decisions held although the desired replica count differs from the current one (a guardrail or a failed write blocked a needed change). No-op holds are not counted.",
+	}, wlLabels)
 	baselineOnlyGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "tidewatch_baseline_only_replicas",
 		Help: "Replicas the baseline wanted before any agent override, the ghost series to plot against desired.",
@@ -73,7 +77,7 @@ func registerMetrics() {
 	registerOnce.Do(func() {
 		ctrlmetrics.Registry.MustRegister(
 			forecastGauge, forecastErrorGauge, capacityRatioGauge,
-			desiredReplicasGauge, decisionsTotal, stepDuration, baselineOnlyGauge, outcomeTotal,
+			desiredReplicasGauge, decisionsTotal, blockedDecisionsTotal, stepDuration, baselineOnlyGauge, outcomeTotal,
 			observedLoadGauge, overrideActiveGauge, overrideReplicasGauge, overrideExpiryGauge, pendingApprovalsGauge,
 		)
 	})
@@ -87,6 +91,7 @@ func forgetMetrics(namespace, workload string) {
 	capacityRatioGauge.DeletePartialMatch(m)
 	desiredReplicasGauge.DeletePartialMatch(m)
 	decisionsTotal.DeletePartialMatch(m)
+	blockedDecisionsTotal.DeletePartialMatch(m)
 	stepDuration.DeletePartialMatch(m)
 	baselineOnlyGauge.DeletePartialMatch(m)
 	observedLoadGauge.DeletePartialMatch(m)
