@@ -681,7 +681,8 @@ func TestOpenAIPaidHostSpellingsNeedPrices(t *testing.T) {
 	rc := fakeRC(t, mf, &calls)
 	rc.Provider, rc.Model = providerOpenAI, "gpt-y"
 	rc.Configs = []string{cfgAgent}
-	for _, u := range []string{"https://api.openai.com./v1", "https://API.OPENAI.COM:443/v1", "https://llm.example.com/v1"} {
+	urls := []string{"https://api.openai.com./v1", "https://API.OPENAI.COM:443/v1", "https://llm.example.com/v1"}
+	for _, u := range urls {
 		rc.BaseURL = u
 		err := execute(context.Background(), rc, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), "--price-in") || len(calls) != 0 {
