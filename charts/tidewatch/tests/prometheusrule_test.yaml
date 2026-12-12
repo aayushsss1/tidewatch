@@ -1,0 +1,56 @@
+# Unit tests for the alert rules. CI renders templates/prometheusrule.yaml to
+# rules.yaml next to this file and runs: promtool test rules prometheusrule_test.yaml
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # A right-sized workload holds every tick because nothing needs to change.
+  # That is the steady state and must not alert.
+  - name: steady workload does not alert
+    interval: 1m
+    input_series:
+      - series: 'tidewatch_decisions_total{source="baseline",verdict="held",namespace="shop",workload="web-deploy"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: TidewatchEngineHeld
+        exp_alerts: []
+
+  # A needed scale-up that a guardrail or a failed write keeps blocking.
+  - name: blocked scale-up alerts after the hold period
+    interval: 1m
+    input_series:
+      - series: 'tidewatch_decisions_total{source="baseline",verdict="held",namespace="shop",workload="web-deploy"}'
+        values: "0+1x60"
+      - series: 'tidewatch_blocked_decisions_total{namespace="shop",workload="web-deploy"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TidewatchEngineHeld
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: TidewatchEngineHeld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: shop
+              workload: web-deploy
+            exp_annotations:
+              summary: Most scaling changes for shop/web-deploy are blocked
+              description: More than 50% of decisions for shop/web-deploy needed a replica change that was blocked, for 15m. Scale writes may be failing, an HPA may conflict, or a guardrail blocks every step. Workloads that are already right-sized do not count.
+              runbook_url: https://github.com/aayushsss1/tidewatch/blob/main/docs/observability.md#tidewatchengineheld
+
+  # Mostly steady with an occasional blocked step stays under the threshold.
+  - name: occasional blocked decision does not alert
+    interval: 1m
+    input_series:
+      - series: 'tidewatch_decisions_total{source="baseline",verdict="held",namespace="shop",workload="web-deploy"}'
+        values: "0+1x60"
+      - series: 'tidewatch_blocked_decisions_total{namespace="shop",workload="web-deploy"}'
+        values: "0+0x30 1+0x30"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: TidewatchEngineHeld
+        exp_alerts: []

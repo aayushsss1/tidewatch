@@ -298,7 +298,10 @@ func (e *Engine) prepare(ctx context.Context, tw *v1.TideWorkload) *item {
 		tw: tw, pol: &pol, target: target, st: st, scale: scale, step: step, horizon: horizon,
 		now: wall.Truncate(step), actual: math.NaN(),
 	}
-	defer func() { it.dur = time.Since(started) }()
+	defer func() {
+		it.dur = time.Since(started)
+		e.publishLiveState(it)
+	}()
 	it.events, st.events = st.events, nil
 	e.consumeAnnotations(ctx, it)
 	if e.ov != nil { // decisions recorded by the agent investigator, oldest first
@@ -482,4 +485,28 @@ func (e *Engine) recordPhase1Metrics(it *item) {
 	if !math.IsNaN(it.actual) {
 		observedLoadGauge.WithLabelValues(ns, name).Set(it.actual)
 	}
+}
+
+// publishLiveState refreshes the gauges that must track reality on every tick,
+// including ticks that end early (Prometheus down, no data, invalid config).
+// Without a reading, observed load and capacity ratio are deleted rather than
+// left at their last value: a stale line looks healthy and a stale ratio keeps
+// the capacity alert firing. Grafana draws a gap and PromQL treats the series
+// as absent.
+func (e *Engine) publishLiveState(it *item) {
+	ns, name := it.tw.Namespace, it.tw.Name
+	if math.IsNaN(it.actual) {
+		observedLoadGauge.DeleteLabelValues(ns, name)
+		capacityRatioGauge.DeleteLabelValues(ns, name)
+	}
+	if e.ov == nil {
+		return
+	}
+	_, pend, _ := e.ov.Snapshot(it.tw.UID)
+	minRep, top := e.ov.Active(it.tw.UID, it.now)
+	var endT time.Time
+	if top != nil {
+		endT = top.End.Time
+	}
+	recordOverrideMetrics(ns, name, minRep, endT, top != nil, len(pend))
 }

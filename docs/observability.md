@@ -51,9 +51,10 @@ Limits: the ready-replicas series is joined by the `<deployment>-deploy` workloa
 | `tidewatch_desired_replicas` | gauge | `namespace`, `workload` | Replicas wanted before guardrails (baseline plus any override). |
 | `tidewatch_baseline_only_replicas` | gauge | `namespace`, `workload` | Replicas the baseline wanted before any override. |
 | `tidewatch_decisions_total` | counter | `source` (baseline, agent), `verdict` (applied, clamped, shadow, held, rejected, ...), `namespace`, `workload` | One increment per engine decision. |
+| `tidewatch_blocked_decisions_total` | counter | `namespace`, `workload` | Decisions held or rejected while the desired replica count differed from the current one (a guardrail, an HPA conflict or a failed write blocked a needed change). Pauses and steady-state holds are not counted. |
 | `tidewatch_decision_outcome_total` | counter | `outcome` (timely, late, unneeded) | Scored agent overrides. |
 | `tidewatch_step_duration_seconds` | histogram | `namespace`, `workload` | Time to evaluate one workload in a tick. |
-| `tidewatch_observed_load` | gauge | `namespace`, `workload` | Load the engine read from Prometheus at its last evaluation, same units as `tidewatch_forecast`. |
+| `tidewatch_observed_load` | gauge | `namespace`, `workload` | Load the engine read from Prometheus at its last evaluation, same units as `tidewatch_forecast`. The series is removed while there is no reading (query failed or no data). |
 | `tidewatch_override_active` | gauge | `namespace`, `workload` | 1 while an agent override covers now. Overrides come only from the agent (an approved proposal is still an agent override), so there is no `source` label. |
 | `tidewatch_override_replicas` | gauge | `namespace`, `workload` | Replica floor of the active override, 0 when none. |
 | `tidewatch_override_expiry_timestamp_seconds` | gauge | `namespace`, `workload` | Unix time the active override ends, 0 when none. |
@@ -94,7 +95,7 @@ Critical. Workloads are managed but no decision was recorded for 10m.
 Runbook: with several replicas only the leader decides, so check leader election (`kubectl -n tidewatch-system get lease`) and the operator logs; look at `tidewatch_step_duration_seconds` and the workqueue panels for a blocked engine.
 
 ### TidewatchEngineHeld
-Warning. More than half of a workload's decisions were held or rejected for 15m.
+Warning. More than half of a workload's decisions for 15m needed a replica change that was held or rejected (`tidewatch_blocked_decisions_total` over `tidewatch_decisions_total`). A workload that is already right-sized holds every tick and does not count.
 Runbook: inspect the reasons on the TideWorkload status; typical causes are failing writes to the scale subresource (RBAC, HPA conflict) or a cooldown or step guardrail that blocks every step.
 
 ### TidewatchAgentBudgetExhausted
