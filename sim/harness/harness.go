@@ -179,11 +179,18 @@ type Result struct {
 	LLMCalls       int
 	InputTokens    int
 	OutputTokens   int
-	// LongInputTokens and LongOutputTokens are the part of the totals above that belong to
-	// calls whose prompt exceeded LongPromptTokens, which some models price higher.
-	LongInputTokens  int
-	LongOutputTokens int
-	TranscriptPath   string
+	// CacheReadTokens and CacheWriteTokens are prompt tokens served from or written to the
+	// provider's prompt cache. They are not part of InputTokens.
+	CacheReadTokens  int
+	CacheWriteTokens int
+	// LongInputTokens, LongOutputTokens, LongCacheReadTokens and LongCacheWriteTokens are the
+	// part of the totals above that belong to calls whose whole prompt (input plus cache
+	// reads and writes) exceeded LongPromptTokens, which some models price higher.
+	LongInputTokens      int
+	LongOutputTokens     int
+	LongCacheReadTokens  int
+	LongCacheWriteTokens int
+	TranscriptPath       string
 	// SkippedSteps counts workload-steps the engine did not evaluate (see checkEvaluated),
 	// with SkippedReasons breaking them down. Tidewatch configs only; expected to be 0.
 	SkippedSteps   int
@@ -203,13 +210,14 @@ var (
 )
 
 // LongPromptTokens is the prompt size above which a call is tallied as a long call in
-// Result.LongInputTokens and Result.LongOutputTokens.
+// Result.LongInputTokens and the other Long* totals. The prompt size counts cached tokens.
 const LongPromptTokens = 100_000
 
 // countingProvider counts model calls and tokens for one run.
 type countingProvider struct {
 	llm.Provider
-	calls, in, out, longIn, longOut atomic.Int64
+	calls, in, out, cacheRead, cacheWrite atomic.Int64
+	longIn, longOut, longRead, longWrite  atomic.Int64
 }
 
 func (c *countingProvider) Turn(ctx context.Context, req llm.TurnRequest) (llm.TurnResponse, error) {
@@ -217,9 +225,13 @@ func (c *countingProvider) Turn(ctx context.Context, req llm.TurnRequest) (llm.T
 	resp, err := c.Provider.Turn(ctx, req)
 	c.in.Add(int64(resp.InputTokens))
 	c.out.Add(int64(resp.OutputTokens))
-	if resp.InputTokens > LongPromptTokens {
+	c.cacheRead.Add(int64(resp.CacheReadTokens))
+	c.cacheWrite.Add(int64(resp.CacheWriteTokens))
+	if resp.InputTokens+resp.CacheReadTokens+resp.CacheWriteTokens > LongPromptTokens {
 		c.longIn.Add(int64(resp.InputTokens))
 		c.longOut.Add(int64(resp.OutputTokens))
+		c.longRead.Add(int64(resp.CacheReadTokens))
+		c.longWrite.Add(int64(resp.CacheWriteTokens))
 	}
 	return resp, err
 }
@@ -648,7 +660,9 @@ func (r *run) runTidewatch(ctx context.Context, opts Options, repeat int) error 
 		defer func() {
 			r.res.LLMCalls = int(counter.calls.Load())
 			r.res.InputTokens, r.res.OutputTokens = int(counter.in.Load()), int(counter.out.Load())
+			r.res.CacheReadTokens, r.res.CacheWriteTokens = int(counter.cacheRead.Load()), int(counter.cacheWrite.Load())
 			r.res.LongInputTokens, r.res.LongOutputTokens = int(counter.longIn.Load()), int(counter.longOut.Load())
+			r.res.LongCacheReadTokens, r.res.LongCacheWriteTokens = int(counter.longRead.Load()), int(counter.longWrite.Load())
 		}()
 	}
 

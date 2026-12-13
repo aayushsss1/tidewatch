@@ -50,12 +50,16 @@ const (
 // true) and are 0 on the others, so summing a column over a run's rows gives the run total.
 // prescale_lead_s and override_lead_s are per workload and empty when undefined (see
 // harness.ComputeLead); they were appended after the first schema, and the report reads
-// CSVs without them.
+// CSVs without them. cache_read_tokens and cache_write_tokens (lead row only, like the other
+// token columns) were appended after those: prompt tokens served from or written to the
+// provider's cache, which input_tokens excludes. migrateResults adds them to an older
+// results.csv so --resume keeps working.
 var csvHeader = []string{
 	"scenario", "config", "guardrails", "repeat", "seed", "model", "workload",
 	"breach_min", "overprov_rm", "underprov_rm", "scale_events", "lift_rm", "safety_violations", "skipped_steps",
 	"investigations", "llm_calls", "input_tokens", "output_tokens", "usd", "wall_seconds", "lead",
 	"prescale_lead_s", "override_lead_s",
+	"cache_read_tokens", "cache_write_tokens",
 }
 
 // executor runs one planned run. The default one drives the real harness.
@@ -126,7 +130,7 @@ func (rc *runConfig) provider() (llm.Provider, error) {
 			return nil, fmt.Errorf("the agent configs need %s for --provider anthropic (use --provider scripted for a free run)",
 				keyEnv)
 		}
-		if _, ok := usd(rc.Model, 0, 0, 0, 0); !ok {
+		if _, ok := usd(rc.Model, tokens{}, tokens{}); !ok {
 			return nil, fmt.Errorf("no price for model %q; add it to the price table in cmd/tidewatch-bench/price.go", rc.Model)
 		}
 		return anthropic.New(rc.key, rc.Model), nil
@@ -355,9 +359,13 @@ func (rc *runConfig) resultCost(model string, res harness.Result) float64 {
 		if model == "" { // configs that call no model
 			return 0
 		}
-		return (float64(res.InputTokens)*rc.PriceIn + float64(res.OutputTokens)*rc.PriceOut) / 1e6
+		return (float64(res.InputTokens)*rc.PriceIn + float64(res.OutputTokens)*rc.PriceOut +
+			float64(res.CacheReadTokens)*rc.PriceIn*cacheReadFactor +
+			float64(res.CacheWriteTokens)*rc.PriceIn*cacheWriteFactor) / 1e6
 	}
-	c, _ := usd(model, res.InputTokens, res.OutputTokens, res.LongInputTokens, res.LongOutputTokens)
+	c, _ := usd(model,
+		tokens{res.InputTokens, res.OutputTokens, res.CacheReadTokens, res.CacheWriteTokens},
+		tokens{res.LongInputTokens, res.LongOutputTokens, res.LongCacheReadTokens, res.LongCacheWriteTokens})
 	return c
 }
 
@@ -396,6 +404,7 @@ func rowsFor(sc *scenario.Scenario, p plannedRun, seed int64, res harness.Result
 			strconv.Itoa(m.SafetyViolation), "0",
 			"0", "0", "0", "0", "0", "0", "false",
 			"", "",
+			"0", "0",
 		}
 		if lt, ok := res.Lead[w.Name]; ok {
 			if lt.HasPrescale {
@@ -411,6 +420,7 @@ func rowsFor(sc *scenario.Scenario, p plannedRun, seed int64, res harness.Result
 			row[16], row[17] = strconv.Itoa(res.InputTokens), strconv.Itoa(res.OutputTokens)
 			row[18], row[19] = strconv.FormatFloat(cost, 'f', 6, 64), strconv.FormatFloat(wall, 'f', 2, 64)
 			row[20] = trueStr
+			row[23], row[24] = strconv.Itoa(res.CacheReadTokens), strconv.Itoa(res.CacheWriteTokens)
 		}
 		rows = append(rows, row)
 	}
@@ -463,6 +473,9 @@ type prior struct {
 // done (they run again on resume) but their spend counts.
 func readPrior(resultsPath, failedPath string) (prior, error) {
 	p := prior{done: map[string]bool{}}
+	if err := migrateResults(resultsPath); err != nil {
+		return p, err
+	}
 	rows, err := readRows(resultsPath, csvHeader)
 	if err != nil {
 		return p, err
@@ -489,6 +502,48 @@ func readPrior(resultsPath, failedPath string) (prior, error) {
 		}
 	}
 	return p, nil
+}
+
+// migrateResults upgrades a results.csv written before the cache token columns existed, so
+// --resume can continue it. The new cells are empty: those runs did not record cache tokens,
+// and an empty cell says so (report.py reads it as 0).
+func migrateResults(path string) error {
+	old := csvHeader[:len(csvHeader)-2]
+	if !hasHeader(path, old) {
+		return nil // missing file or current schema; readPrior reports real mismatches
+	}
+	rows, err := readRows(path, old)
+	if err != nil {
+		return err
+	}
+	out := [][]string{csvHeader}
+	for _, r := range rows {
+		out = append(out, append(slices.Clone(r), "", ""))
+	}
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // output path
+	if err != nil {
+		return err
+	}
+	if err := csv.NewWriter(f).WriteAll(out); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// hasHeader reports whether the first row of the CSV at path is header.
+func hasHeader(path string, header []string) bool {
+	f, err := os.Open(path) //nolint:gosec // output path
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	first, err := csv.NewReader(f).Read()
+	return err == nil && slices.Equal(first, header)
 }
 
 func readRows(path string, header []string) ([][]string, error) {
