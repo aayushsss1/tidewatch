@@ -288,3 +288,19 @@ def test_never_count_and_ablation_pairs(tmp_path):
     res = report.build(report.load(p))
     pairs = {(c["a"], c["b"]) for c in res["profiles"]["matched"]["stats"]["comparisons"]}
     assert ("tidewatch-agent-no-notes", "tidewatch-agent") in pairs
+
+
+def test_cache_columns_read_and_legacy_csv_defaults_to_zero(tmp_path):
+    # mini.csv has no cache columns: they load as 0.
+    assert (report.load(CSV)[["cache_read_tokens", "cache_write_tokens"]] == 0).all().all()
+    # A CSV with the appended columns (empty on one lead row, as after a migration).
+    lines = CSV.read_text().splitlines()
+    out = [lines[0] + ",cache_read_tokens,cache_write_tokens"]
+    for ln in lines[1:]:
+        out.append(ln + (",5000,100" if ",tidewatch-agent,matched,1," in ln and ln.endswith("true") else ",,"))
+    p = tmp_path / "r.csv"
+    p.write_text("\n".join(out) + "\n")
+    r = get(report.load(p), F, "tidewatch-agent", "matched", 1)
+    assert r.cache_read_tokens == 5000 and r.cache_write_tokens == 100
+    # Cache reads are not counted in tokens; cache writes are.
+    assert r.tokens == 1200 + 100

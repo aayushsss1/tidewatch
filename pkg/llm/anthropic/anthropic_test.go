@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/aayushsss1/tidewatch/pkg/llm"
@@ -162,6 +163,19 @@ func TestTurn_ReportsUsage(t *testing.T) {
 		Messages: []llm.Message{{Role: llm.RoleUser, Text: "go"}}, Choice: llm.ChoiceAuto, MaxTokens: 10,
 	})
 	if err != nil || resp.InputTokens != 123 || resp.OutputTokens != 45 {
+		t.Fatalf("resp=%+v err=%v", resp, err)
+	}
+}
+
+func TestTurn_ReportsCacheUsage(t *testing.T) {
+	reply := strings.Replace(toolUseReply, `"usage":{"input_tokens":123,"output_tokens":45}`,
+		`"usage":{"input_tokens":123,"output_tokens":45,"cache_read_input_tokens":3000,"cache_creation_input_tokens":250}`, 1)
+	p, _ := fake(t, 200, reply)
+	resp, err := p.Turn(context.Background(), llm.TurnRequest{
+		Messages: []llm.Message{{Role: llm.RoleUser, Text: "go"}}, Choice: llm.ChoiceAuto, MaxTokens: 10,
+	})
+	if err != nil || resp.InputTokens != 123 || resp.OutputTokens != 45 ||
+		resp.CacheReadTokens != 3000 || resp.CacheWriteTokens != 250 {
 		t.Fatalf("resp=%+v err=%v", resp, err)
 	}
 }

@@ -269,13 +269,13 @@ func collectKind(ctx context.Context, pc *promClient, kc kindConfig) ([][]string
 	window := fmt.Sprintf("%ds", int(kc.End.Sub(kc.Start).Seconds()))
 	wall := kc.End.Sub(kc.Start).Seconds()
 
-	var tokIn, tokOut, invest float64
+	var tokIn, tokOut, tokRead, tokWrite, invest float64
 	if kc.Agent {
 		tok, err := pc.vector(ctx, `sum by (direction) (tidewatch_agent_tokens_total)`, "direction", kc.End)
 		if err != nil {
 			return nil, err
 		}
-		tokIn, tokOut = tok["input"], tok["output"]
+		tokIn, tokOut, tokRead, tokWrite = tok["input"], tok["output"], tok["cache_read"], tok["cache_write"]
 		if invest, _, err = pc.scalar(ctx, `sum(tidewatch_agent_investigations_total)`, kc.End); err != nil {
 			return nil, err
 		}
@@ -324,6 +324,7 @@ func collectKind(ctx context.Context, pc *promClient, kc kindConfig) ([][]string
 			f(acct.BreachMin), f(acct.OverRM), f(acct.UnderRM), strconv.Itoa(int(events)), "", "", "0",
 			"0", "", "0", "0", "0", "0", "false",
 			"", "", // prescale_lead_s, override_lead_s: not measured
+			"0", "0", // cache_read_tokens, cache_write_tokens
 			kindEnv, p95, p99,
 		}
 		if i == 0 {
@@ -331,7 +332,9 @@ func collectKind(ctx context.Context, pc *promClient, kc kindConfig) ([][]string
 				row[5] = kc.Model
 				row[14] = strconv.Itoa(int(invest))
 				row[16], row[17] = strconv.Itoa(int(tokIn)), strconv.Itoa(int(tokOut))
-				if cost, ok := usd(kc.Model, int(tokIn), int(tokOut), 0, 0); ok { // totals only: short-prompt rate
+				row[23], row[24] = strconv.Itoa(int(tokRead)), strconv.Itoa(int(tokWrite))
+				all := tokens{int(tokIn), int(tokOut), int(tokRead), int(tokWrite)}
+				if cost, ok := usd(kc.Model, all, tokens{}); ok { // totals only: short-prompt rate
 					row[18] = strconv.FormatFloat(cost, 'f', 6, 64)
 				}
 			}

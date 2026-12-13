@@ -32,6 +32,8 @@ SUM_COLS = ["breach_min", "overprov_rm", "underprov_rm", "scale_events", "lift_r
             "safety_violations", "skipped_steps"]
 LEAD_COLS = ["investigations", "llm_calls", "input_tokens", "output_tokens", "usd", "wall_seconds"]
 LEAD_TIME_COLS = ["prescale_lead_s", "override_lead_s"]
+# Appended after the lead-time columns; older CSVs lack them and empty cells count as 0.
+CACHE_COLS = ["cache_read_tokens", "cache_write_tokens"]
 RUN_KEY = ["scenario", "config", "guardrails", "repeat", "seed", "model"]
 # Okabe-Ito, colorblind safe.
 COLORS = {HPA: "#000000", KEDA_P: "#E69F00", KEDA_C: "#56B4E9", BASE: "#009E73",
@@ -55,11 +57,13 @@ def load(path) -> pd.DataFrame:
     """Reads results.csv and returns one row per run."""
     df = pd.read_csv(path, keep_default_na=False)
     df["lead"] = df["lead"].astype(str).str.lower().eq("true")
+    for c in CACHE_COLS:
+        df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0) if c in df.columns else 0
     sums = df.groupby(RUN_KEY, as_index=False)[SUM_COLS].sum()
-    lead = df[df["lead"]][RUN_KEY + LEAD_COLS]
+    lead = df[df["lead"]][RUN_KEY + LEAD_COLS + CACHE_COLS]
     if lead.duplicated(RUN_KEY).any():
         raise ValueError("more than one lead row for a run")
-    runs = sums.merge(lead, on=RUN_KEY, how="left").fillna({c: 0 for c in LEAD_COLS})
+    runs = sums.merge(lead, on=RUN_KEY, how="left").fillna({c: 0 for c in LEAD_COLS + CACHE_COLS})
     runs["family"] = runs["scenario"].map(family)
     # Per-workload rows, kept for the per-workload capacity check.
     df["family"] = df["scenario"].map(family)
@@ -67,7 +71,8 @@ def load(path) -> pd.DataFrame:
     for c in LEAD_TIME_COLS:
         df[c] = pd.to_numeric(df[c], errors="coerce") if c in df.columns else np.nan
     runs.attrs["workloads"] = _Holder(df[RUN_KEY + ["workload", "family", "underprov_rm"] + LEAD_TIME_COLS])
-    runs["tokens"] = runs["input_tokens"] + runs["output_tokens"]
+    # Tokens that count against the agent's cap: input, cache writes and output (not cache reads).
+    runs["tokens"] = runs["input_tokens"] + runs["cache_write_tokens"] + runs["output_tokens"]
     return runs
 
 

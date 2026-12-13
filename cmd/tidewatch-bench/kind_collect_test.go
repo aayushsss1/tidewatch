@@ -76,7 +76,9 @@ func fakeProm(t *testing.T, seen *[]url.Values) *httptest.Server {
 			body = inst("NaN")
 		case strings.Contains(q, "tidewatch_agent_tokens_total"):
 			body = `{"status":"success","data":{"resultType":"vector","result":[` +
-				`{"metric":{"direction":"input"},"value":[1,"2000000"]},{"metric":{"direction":"output"},"value":[1,"400000"]}]}}`
+				`{"metric":{"direction":"input"},"value":[1,"2000000"]},{"metric":{"direction":"output"},"value":[1,"400000"]},` +
+				`{"metric":{"direction":"cache_read"},"value":[1,"1000000"]},` +
+				`{"metric":{"direction":"cache_write"},"value":[1,"100000"]}]}}`
 		case strings.Contains(q, "tidewatch_agent_investigations_total"):
 			body = inst("7")
 		default:
@@ -137,7 +139,10 @@ func TestKindCollectWritesRows(t *testing.T) {
 	check(lead, "input_tokens", "2000000")
 	check(lead, "output_tokens", "400000")
 	check(lead, "investigations", "7")
-	check(lead, "usd", "0.400000") // 2M x 0.10 + 0.4M x 0.50 per million
+	check(lead, "cache_read_tokens", "1000000")
+	check(lead, "cache_write_tokens", "100000")
+	// 2M x 0.10 + 0.4M x 0.50, plus 1M x 0.10 x 0.1 reads and 0.1M x 0.10 x 1.25 writes, per million
+	check(lead, "usd", "0.422500")
 	check(lead, "wall_seconds", "300.00")
 	check(lead, "lead", "true")
 	check(lead, "lift_rm", "")

@@ -253,7 +253,7 @@ func (iv *Investigator) investigate(ctx context.Context, inc *Incident, deadline
 	out, ltrace, err := llm.Run(rctx, iv.Provider, systemPrompt, Brief(inc, orderedSnaps(snaps)),
 		iv.Ablations.filterTools(tools.For(iv.source(pol, inc), iv.scopeOf(pol, inc))), lim)
 	if iv.Budget != nil {
-		iv.Budget.Spend(out.InputTokens + out.OutputTokens)
+		iv.Budget.Spend(out.Spent()) // input, cache writes and output; cache reads are not counted
 	}
 	res := Result{Exit: out.Exit, Trace: toTrace(ltrace), Provider: iv.Provider.Name(),
 		Model: iv.Provider.Model(), PromptVersion: PromptVersion}
@@ -262,6 +262,8 @@ func (iv *Investigator) investigate(ctx context.Context, inc *Incident, deadline
 	}
 	tokensTotal.WithLabelValues(iv.Provider.Name(), "input").Add(float64(out.InputTokens))
 	tokensTotal.WithLabelValues(iv.Provider.Name(), "output").Add(float64(out.OutputTokens))
+	tokensTotal.WithLabelValues(iv.Provider.Name(), "cache_read").Add(float64(out.CacheReadTokens))
+	tokensTotal.WithLabelValues(iv.Provider.Name(), "cache_write").Add(float64(out.CacheWriteTokens))
 
 	switch out.Exit {
 	case llm.ExitProviderError:

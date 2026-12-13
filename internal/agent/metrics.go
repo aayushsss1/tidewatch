@@ -20,7 +20,7 @@ var (
 		Name: "tidewatch_agent_tool_calls_total", Help: "Agent tool calls by tool.",
 	}, []string{"tool"})
 	tokensTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "tidewatch_agent_tokens_total", Help: "LLM tokens by provider and direction (input|output).",
+		Name: "tidewatch_agent_tokens_total", Help: "LLM tokens by provider and direction (input|output|cache_read|cache_write); input excludes cached tokens.",
 	}, []string{"provider", "direction"})
 	latencySeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name: "tidewatch_agent_latency_seconds", Help: "Wall time of one investigation.",

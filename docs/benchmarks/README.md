@@ -161,7 +161,7 @@ ablation minus `tidewatch-agent` (breach, under- and over-provisioning), next to
 ### Lead time
 
 Two per-workload columns are appended to `results.csv` (older CSVs without them still load in the
-report; a `--resume` of an old CSV is refused because its header differs, so start a new `--out`):
+report; `--resume` upgrades an older `results.csv` in place, see "Cached tokens" below):
 
 - `prescale_lead_s`: event start minus the time from which ready replicas x pod capacity covered the
   event's peak offered load (the highest load in `[start, end of hold]`) continuously up to the event
@@ -372,6 +372,23 @@ the kind collector has only run totals and uses the lower rate. The real spend l
 `--max-usd`: the runner stops before a run once the estimated spend would exceed it, and with
 `--provider anthropic` it refuses to start an agent plan without one (`make bench` defaults
 to `--max-usd 5`). The `usd` column is an estimate from list prices, not a bill.
+
+### Cached tokens
+
+Providers serve most of a long prompt from a prompt cache. Those tokens are reported apart from
+`input_tokens`, which excludes them. `results.csv` has two more columns after the lead-time ones,
+`cache_read_tokens` and `cache_write_tokens`, written on the lead row only like the other token
+columns. The `usd` estimate prices them from the model's input price for the prompt-size tier in
+use (a call's prompt size includes its cached tokens): a cache read costs 0.1x and a cache write
+1.25x. With `--provider openai`, `--price-in` is the base and only reads exist (the API reports
+cached tokens inside `prompt_tokens`; the provider moves them out of `input_tokens`). Older runs
+undercount spend because they ignored cached tokens.
+
+For the agent's token cap, only input, cache writes and output count; cache reads do not. In the
+report, `tokens` follows the same rule. `--resume` adds the two columns, empty, to a `results.csv`
+written before they existed; the report reads empty cells as 0. `kind-collect` still refuses to
+append to an older kind `results.csv`; use a new `--out`. It reads the `cache_read` and
+`cache_write` values of `tidewatch_agent_tokens_total`.
 
 ## Real-cluster validation (kind)
 

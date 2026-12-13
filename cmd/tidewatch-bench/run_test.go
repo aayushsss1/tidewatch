@@ -297,25 +297,77 @@ func TestUSD(t *testing.T) {
 	for model, want := range map[string]float64{
 		defaultModel: 0.6, "claude-sonnet-5-5": 12, "claude-opus-5-5": 24,
 	} {
-		if got, ok := usd(model, 1_000_000, 1_000_000, 0, 0); !ok || got != want {
+		if got, ok := usd(model, tokens{in: 1_000_000, out: 1_000_000}, tokens{}); !ok || got != want {
 			t.Errorf("%s: %v %v, want %v", model, got, ok, want)
 		}
 	}
-	if _, ok := usd("x", 1, 1, 0, 0); ok {
+	if _, ok := usd("x", tokens{in: 1, out: 1}, tokens{}); ok {
 		t.Error("unknown model must report !ok")
 	}
 }
 
 func TestUSDLongPromptTier(t *testing.T) {
 	// 1M in / 1M out in total, of which 400K in / 100K out came from calls over 100K tokens.
-	got, ok := usd(defaultModel, 1_000_000, 1_000_000, 400_000, 100_000)
+	got, ok := usd(defaultModel, tokens{in: 1_000_000, out: 1_000_000}, tokens{in: 400_000, out: 100_000})
 	want := (0.6e6*0.10 + 0.9e6*0.50 + 0.4e6*0.50 + 0.1e6*2.50) / 1e6
 	if !ok || math.Abs(got-want) > 1e-9 {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 	// A model without a long tier ignores the split.
-	if a, _ := usd("claude-sonnet-5-5", 1e6, 1e6, 5e5, 5e5); a != 12 {
+	if a, _ := usd("claude-sonnet-5-5", tokens{in: 1e6, out: 1e6}, tokens{in: 5e5, out: 5e5}); a != 12 {
 		t.Fatalf("sonnet = %v", a)
+	}
+}
+
+func TestUSDCachePricing(t *testing.T) {
+	// Haiku short tier: input 0.10; reads cost 0.1x of that, writes 1.25x.
+	got, ok := usd(defaultModel, tokens{cacheRead: 1_000_000, cacheWrite: 1_000_000}, tokens{})
+	if want := 0.10*0.1 + 0.10*1.25; !ok || math.Abs(got-want) > 1e-9 {
+		t.Fatalf("short tier = %v, want %v", got, want)
+	}
+	// Cached tokens of long calls use the long tier's input price (0.50).
+	all := tokens{in: 200_000, cacheRead: 1_000_000, cacheWrite: 100_000}
+	long := tokens{in: 150_000, cacheRead: 600_000, cacheWrite: 100_000}
+	got, _ = usd(defaultModel, all, long)
+	want := (50_000*0.10 + 400_000*0.10*0.1 + 150_000*0.50 + 600_000*0.50*0.1 + 100_000*0.50*1.25) / 1e6
+	if math.Abs(got-want) > 1e-9 {
+		t.Fatalf("long tier = %v, want %v", got, want)
+	}
+}
+
+func TestResultCostCountsCache(t *testing.T) {
+	res := harness.Result{InputTokens: 1e6, OutputTokens: 1e6, CacheReadTokens: 1e6, CacheWriteTokens: 1e6}
+	rc := &runConfig{Provider: providerAnthropic}
+	if got, want := rc.resultCost(defaultModel, res), 0.6+0.01+0.125; math.Abs(got-want) > 1e-9 {
+		t.Errorf("anthropic cost = %v, want %v", got, want)
+	}
+	rc = &runConfig{Provider: providerOpenAI, PriceIn: 1, PriceOut: 2}
+	if got, want := rc.resultCost("m", res), 1+2+0.1+1.25; math.Abs(got-want) > 1e-9 {
+		t.Errorf("openai cost = %v, want %v", got, want)
+	}
+}
+
+func TestMigrateResultsAddsCacheColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "results.csv")
+	old := csvHeader[:len(csvHeader)-2]
+	row := make([]string, len(old))
+	row[0], row[1], row[2], row[3], row[5] = "s", "c", "g", "0", "m"
+	var buf bytes.Buffer
+	if err := csv.NewWriter(&buf).WriteAll([][]string{old, row}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateResults(path); err != nil {
+		t.Fatal(err)
+	}
+	p, err := readPrior(path, filepath.Join(t.TempDir(), "failed.csv"))
+	if err != nil || !p.done["s|c|g|0|m"] {
+		t.Fatalf("prior = %+v err = %v", p, err)
+	}
+	if err := migrateResults(path); err != nil { // already current: no-op
+		t.Fatal(err)
 	}
 }
 
@@ -610,7 +662,8 @@ func TestRowsForLeadColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := harness.Result{
-		PerWorkload: map[string]cluster.Metrics{leadName: {}, apiName: {}},
+		PerWorkload:     map[string]cluster.Metrics{leadName: {}, apiName: {}},
+		CacheReadTokens: 300, CacheWriteTokens: 40,
 		Lead: map[string]harness.LeadTimes{
 			leadName: {Prescale: -90 * time.Second, HasPrescale: true, Override: 20 * time.Minute, HasOverride: true},
 			apiName:  {Prescale: 5 * time.Minute, HasPrescale: true},
@@ -621,8 +674,15 @@ func TestRowsForLeadColumns(t *testing.T) {
 		t.Fatalf("rows = %v", rows)
 	}
 	pi, oi := slices.Index(csvHeader, "prescale_lead_s"), slices.Index(csvHeader, "override_lead_s")
-	if pi != len(csvHeader)-2 || oi != len(csvHeader)-1 {
-		t.Fatalf("lead columns must be appended last: %d %d", pi, oi)
+	if pi != len(csvHeader)-4 || oi != len(csvHeader)-3 {
+		t.Fatalf("lead columns must precede the cache columns: %d %d", pi, oi)
+	}
+	if csvHeader[len(csvHeader)-2] != "cache_read_tokens" || csvHeader[len(csvHeader)-1] != "cache_write_tokens" {
+		t.Fatalf("cache columns must be appended last: %v", csvHeader)
+	}
+	ci, wi := slices.Index(csvHeader, "cache_read_tokens"), slices.Index(csvHeader, "cache_write_tokens")
+	if rows[0][ci] != "300" || rows[0][wi] != "40" || rows[1][ci] != "0" || rows[1][wi] != "0" {
+		t.Errorf("cache columns: lead %v, other %v", rows[0][ci:], rows[1][ci:])
 	}
 	byWorkload := map[string][]string{}
 	for _, r := range rows {
