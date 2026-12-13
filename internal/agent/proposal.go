@@ -77,10 +77,11 @@ const correlationLine = "These workloads were grouped because their load is corr
 
 // Brief is the investigation's opening message: the triggers and, per member,
 // replicas, load and forecast peak, plus measured lags. At most 1500 bytes.
-func Brief(inc *Incident, snaps []engine.Snapshot) string {
+func Brief(inc *Incident, snaps []engine.Snapshot, now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Incident %s (policy %s/%s). Investigate and conclude with propose_scaling or no_action.\n",
 		inc.ID, inc.Policy.Namespace, inc.Policy.Name)
+	fmt.Fprintf(&b, "Current time: %s.\n", now.UTC().Format("2006-01-02 15:04 UTC"))
 	if len(snaps) > 1 {
 		b.WriteString(correlationLine + "\n")
 	}
