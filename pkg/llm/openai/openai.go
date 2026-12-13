@@ -130,6 +130,10 @@ type chatResponse struct {
 	Usage struct {
 		PromptTokens     int `json:"prompt_tokens"`
 		CompletionTokens int `json:"completion_tokens"`
+		// PromptTokensDetails is absent on servers that do not report caching.
+		PromptTokensDetails struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -172,10 +176,13 @@ func (p *provider) Turn(ctx context.Context, req llm.TurnRequest) (llm.TurnRespo
 		return llm.TurnResponse{}, errors.New("openai: response has no choices")
 	}
 	ch := resp.Choices[0]
+	cached := min(max(resp.Usage.PromptTokensDetails.CachedTokens, 0), resp.Usage.PromptTokens)
 	out := llm.TurnResponse{
-		Message:      llm.Message{Role: llm.RoleAssistant},
-		InputTokens:  resp.Usage.PromptTokens,
-		OutputTokens: resp.Usage.CompletionTokens,
+		Message: llm.Message{Role: llm.RoleAssistant},
+		// prompt_tokens includes the cached ones; report them once, as cache reads.
+		InputTokens:     max(resp.Usage.PromptTokens-cached, 0),
+		OutputTokens:    resp.Usage.CompletionTokens,
+		CacheReadTokens: cached,
 	}
 	if ch.Message.Content != nil {
 		out.Message.Text = *ch.Message.Content

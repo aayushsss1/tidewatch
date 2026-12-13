@@ -308,3 +308,17 @@ func TestTurn_SwitchesToMaxCompletionTokensWhenRejected(t *testing.T) {
 		t.Fatalf("hits=%d bodies=%v", s.hits, s.bodies)
 	}
 }
+
+func TestTurn_CachedPromptTokensAreSplitOut(t *testing.T) {
+	s := newServer(t, ok(`{"choices":[{"message":{"content":"hi"},"finish_reason":"stop"}],
+"usage":{"prompt_tokens":1000,"completion_tokens":6,"prompt_tokens_details":{"cached_tokens":800}}}`))
+	resp, err := s.provider("").Turn(context.Background(), llm.TurnRequest{
+		Messages: []llm.Message{{Role: llm.RoleUser, Text: "x"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// prompt_tokens includes the cached ones; they must not be counted twice.
+	if resp.InputTokens != 200 || resp.CacheReadTokens != 800 || resp.CacheWriteTokens != 0 || resp.OutputTokens != 6 {
+		t.Fatalf("resp = %+v", resp)
+	}
+}

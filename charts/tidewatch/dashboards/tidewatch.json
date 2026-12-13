@@ -353,7 +353,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(increase(tidewatch_agent_tokens_total[1h]))",
+          "expr": "sum(increase(tidewatch_agent_tokens_total{direction!=\"cache_read\"}[1h]))",
           "legendFormat": "",
           "refId": "A",
           "instant": true

@@ -80,6 +80,9 @@ func (p *provider) Turn(ctx context.Context, req llm.TurnRequest) (llm.TurnRespo
 		Message:      llm.Message{Role: llm.RoleAssistant},
 		InputTokens:  int(resp.Usage.InputTokens),
 		OutputTokens: int(resp.Usage.OutputTokens),
+		// The API reports cached tokens separately from input_tokens.
+		CacheReadTokens:  int(resp.Usage.CacheReadInputTokens),
+		CacheWriteTokens: int(resp.Usage.CacheCreationInputTokens),
 	}
 	for _, b := range resp.Content {
 		switch b.Type {

@@ -64,7 +64,7 @@ Limits: the ready-replicas series is joined by the `<deployment>-deploy` workloa
 | `tidewatch_llm_request_duration_seconds` | histogram | `provider`, `model` | Wall time of one LLM provider request. |
 | `tidewatch_agent_investigations_total` | counter | `trigger`, `result` | Investigations; skips appear as `result="skipped_*"` (for example `skipped_budget_exhausted`). |
 | `tidewatch_agent_tool_calls_total` | counter | `tool` | Agent tool calls. |
-| `tidewatch_agent_tokens_total` | counter | `provider`, `direction` (input, output) | LLM tokens used. |
+| `tidewatch_agent_tokens_total` | counter | `provider`, `direction` (input, output, cache_read, cache_write) | LLM tokens used. `input` excludes cached tokens, which are counted as `cache_read` and `cache_write`. |
 | `tidewatch_agent_latency_seconds` | histogram | none | Wall time of one investigation. |
 | `tidewatch_agent_queue_depth` | gauge | none | Incidents waiting for investigation. |
 | `tidewatch_agent_budget_remaining` | gauge | none | Tokens left in this hour's budget (updated when an investigation runs). |

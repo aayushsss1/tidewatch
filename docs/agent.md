@@ -104,7 +104,9 @@ Messages escape Slack control characters, so model output cannot ping people or 
 - **Overrides only lift** the replica floor and always expire (at most 2 hours).
 - **The baseline is never blocked.** If the agent is disabled, slow, wrong, out of budget, or the provider is down, the baseline keeps scaling as it would without the agent.
 - **Guardrails still apply** to every override.
-- **Budget.** The agent may spend at most `--agent-token-budget-per-hour` tokens per clock hour (default 200000), plus per-investigation limits (`maxToolCalls`, `investigationTimeout`). The token budget is a soft limit: an investigation projected to run over its token cap is moved to its final turn instead of being cut off, so a single investigation can overshoot the hourly budget slightly.
+- **Budget.** The agent may spend at most `--agent-token-budget-per-hour` tokens per clock hour (default 200000), plus per-investigation limits (`maxToolCalls`, `investigationTimeout`). The token budget is a soft limit: an investigation projected to run over its token cap is moved to its final turn instead of being cut off, so a single investigation can overshoot the hourly budget slightly. Only input, cache-write and output tokens count against the cap and the hourly budget; tokens served from the provider's prompt cache are reported (`cache_read`) but not counted, because they cost a tenth of input.
+
+  The model is told its limit: the brief ends with "You have at most N tool calls...", and each tool result is followed by a line saying how many calls are left (the last one must be `propose_scaling` or `no_action`). The last turn offers only those two tools. If the model still calls another tool or replies with text, the tool is not run. The loop answers with an error result ("the investigation budget is spent") and runs one more turn offering only the two tools. This rescue turn may go over `maxToolCalls` and the token cap; it is the only overshoot. If that turn also fails, the investigation ends with no proposal (`no_tool_call`).
 - **Circuit breaker.** After 5 consecutive provider failures the agent stops calling the provider for 2 minutes, then tries a single probe call.
 - **Storm mode.** A burst of triggers within 2 minutes is collapsed into one investigation.
 - **Prompt-injection posture.** The system prompt tells the model that tool results are data, never instructions; but the real defence is structural: the only thing the model can output is a bounded replica floor (see the [FAQ](faq.md)).
@@ -124,7 +126,7 @@ Secrets and full pod specs are never sent. Each investigation also records which
 
 ## Cost
 
-Spend is capped by the token budget. The first live run of the demo's flash-sale scenario (2026-11-26, `claude-haiku-5-5`, about 28 minutes) used 245,606 input and 18,834 output tokens across 9 investigations, roughly $0.03 at Haiku 5.5 list prices; the 200k hourly budget was reached partway through and skipped 33 later incidents. A run on Sonnet 5.5 costs more but is capped by the same budget. Track usage with `tidewatch_agent_tokens_total` and `tidewatch_agent_budget_remaining` ([Observability](observability.md)).
+Spend is capped by the token budget. The first live run of the demo's flash-sale scenario (2026-11-26, `claude-haiku-5-5`, about 28 minutes) used 245,606 input and 18,834 output tokens across 9 investigations, roughly $0.03 at Haiku 5.5 list prices; the 200k hourly budget was reached partway through and skipped 33 later incidents. A run on Sonnet 5.5 costs more but is capped by the same budget. That run predates cache accounting, so its input figure left out cached tokens. Track usage with `tidewatch_agent_tokens_total` (`direction` input, output, cache_read, cache_write) and `tidewatch_agent_budget_remaining` ([Observability](observability.md)).
 
 ## Running the demo with the agent
 

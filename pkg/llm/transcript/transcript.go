@@ -35,9 +35,13 @@ type Record struct {
 	ToolResult   *llm.ToolResult `json:"toolResult,omitempty"` // as sent back, truncated
 	InputTokens  int             `json:"inputTokens"`
 	OutputTokens int             `json:"outputTokens"`
-	Nudged       bool            `json:"nudged,omitempty"`
-	Exit         llm.Exit        `json:"exit,omitempty"` // last turn only
-	Error        string          `json:"error,omitempty"`
+	// CacheReadTokens and CacheWriteTokens are cached prompt tokens, not part of InputTokens.
+	CacheReadTokens  int      `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int      `json:"cacheWriteTokens,omitempty"`
+	Nudged           bool     `json:"nudged,omitempty"`
+	Rescued          bool     `json:"rescued,omitempty"` // the loop gave a last chance after a bad final turn
+	Exit             llm.Exit `json:"exit,omitempty"`    // last turn only
+	Error            string   `json:"error,omitempty"`
 }
 
 // Writer serializes records from any number of investigations to one io.Writer.
@@ -66,7 +70,8 @@ func (w *Writer) write(incident string, t llm.Turn) {
 	rec := Record{
 		Incident: incident, Turn: t.N, Messages: convert(t.Request.Messages),
 		InputTokens: t.Response.InputTokens, OutputTokens: t.Response.OutputTokens,
-		ToolResult: t.ToolResult, Nudged: t.Nudged, Exit: t.Exit,
+		CacheReadTokens: t.Response.CacheReadTokens, CacheWriteTokens: t.Response.CacheWriteTokens,
+		ToolResult: t.ToolResult, Nudged: t.Nudged, Rescued: t.Rescued, Exit: t.Exit,
 	}
 	if t.N == 1 {
 		rec.System = t.Request.System

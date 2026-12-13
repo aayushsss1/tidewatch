@@ -63,10 +63,14 @@ type TurnRequest struct {
 	MaxTokens int
 }
 
-// TurnResponse is the model's reply and its token usage.
+// TurnResponse is the model's reply and its token usage. InputTokens excludes cached
+// tokens: CacheReadTokens were served from the prompt cache, CacheWriteTokens were
+// written to it (billed above input price).
 type TurnResponse struct {
 	Message                   Message
 	InputTokens, OutputTokens int
+	CacheReadTokens           int
+	CacheWriteTokens          int
 }
 
 // Provider is an LLM backend.
