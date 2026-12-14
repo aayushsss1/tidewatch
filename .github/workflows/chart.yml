@@ -61,6 +61,8 @@ jobs:
         run: |
           diff -ru config/crd/bases charts/tidewatch/crds || { echo "Run 'make helm-sync' and commit."; exit 1; }
           diff -u config/rbac/role.yaml charts/tidewatch/files/role.yaml || { echo "Run 'make helm-sync' and commit."; exit 1; }
+          python3 hack/sync-approver-policy.py "$RUNNER_TEMP/approver-identity-policy.yaml"
+          diff -u "$RUNNER_TEMP/approver-identity-policy.yaml" charts/tidewatch/templates/approver-identity-policy.yaml || { echo "Run 'make helm-sync' and commit."; exit 1; }
 
       - name: Install kubeconform
         run: |
@@ -73,7 +75,7 @@ jobs:
       - name: Validate rendered manifests
         run: |
           for extra in "" "-f charts/tidewatch/ci/verified-metrics-tls-values.yaml" "--set serviceMonitor.enabled=true --set metrics.existingCertSecret=metrics-cert --set serviceMonitor.tlsCA.configMapName=metrics-ca" "--set serviceMonitor.enabled=true --set metrics.secure=false --set replicaCount=2" "--set grafanaDashboard.enabled=true --set prometheusRule.enabled=true --set prometheusRule.labels.release=kps"; do
-            helm template tidewatch charts/tidewatch -n tidewatch-system $extra | kubeconform -strict -summary -ignore-missing-schemas \
+            helm template tidewatch charts/tidewatch -n tidewatch-system --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy $extra | kubeconform -strict -summary -ignore-missing-schemas \
               -schema-location default \
               -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/d2e317b7e8745be8edec578f8fab731be1a4a345/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
           done

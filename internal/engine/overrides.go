@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -15,6 +16,11 @@ import (
 )
 
 const defaultApprover = "kubectl"
+
+// maxApproverLen caps the approver name (bytes) taken from an approve or
+// reject annotation. 253 is the longest Kubernetes name we expect (a DNS
+// subdomain); a Kubernetes username is normally far shorter.
+const maxApproverLen = 253
 
 // syncOverrides runs once per Step before phase 1: it restores unknown
 // workloads from status (so a failover resumes where the last leader stopped),
@@ -48,13 +54,24 @@ func (e *Engine) syncOverrides(list *v1.TideWorkloadList) {
 	}
 }
 
-// splitApproval parses an annotation value "<incidentID>@<who>".
-func splitApproval(v string) (incident, who string) {
+// splitApproval parses an annotation value "<incidentID>@<who>". Control and format
+// characters (Cc, Cf) are removed from who. ok is false when who exceeds
+// maxApproverLen, which callers treat like any other malformed annotation.
+func splitApproval(v string) (incident, who string, ok bool) {
 	incident, who, _ = strings.Cut(strings.TrimSpace(v), "@")
+	who = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, who)
+	if len(who) > maxApproverLen {
+		return incident, "", false
+	}
 	if who == "" {
 		who = defaultApprover
 	}
-	return incident, who
+	return incident, who, true
 }
 
 // consumeAnnotations applies and removes the approve/reject annotations of a
@@ -78,24 +95,30 @@ func (e *Engine) consumeAnnotations(ctx context.Context, it *item) {
 	}
 
 	if hasApprove {
-		incident, who := splitApproval(approve)
-		switch verdict := e.ov.Approve(incident, tw.UID, who, e.clock.Now()); verdict {
-		case v1.VerdictApplied:
-			ovs, _, _ := e.ov.Snapshot(tw.UID)
-			for _, o := range ovs {
-				if o.IncidentID == incident {
-					event(incident, o.MinReplicas, v1.VerdictApplied)
+		incident, who, ok := splitApproval(approve)
+		if !ok {
+			log.Info("Approval ignored: approver name too long", "max", maxApproverLen)
+		} else {
+			switch verdict := e.ov.Approve(incident, tw.UID, who, e.clock.Now()); verdict {
+			case v1.VerdictApplied:
+				ovs, _, _ := e.ov.Snapshot(tw.UID)
+				for _, o := range ovs {
+					if o.IncidentID == incident {
+						event(incident, o.MinReplicas, v1.VerdictApplied)
+					}
 				}
+			case v1.VerdictExpired, v1.VerdictSuperseded:
+				event(incident, 0, verdict)
+			default:
+				log.Info("Approval for an unknown incident ignored", "incident", incident)
 			}
-		case v1.VerdictExpired, v1.VerdictSuperseded:
-			event(incident, 0, verdict)
-		default:
-			log.Info("Approval for an unknown incident ignored", "incident", incident)
 		}
 	}
 	if hasReject {
-		incident, who := splitApproval(reject)
-		if e.ov.Reject(incident, tw.UID, who) {
+		incident, who, ok := splitApproval(reject)
+		if !ok {
+			log.Info("Rejection ignored: approver name too long", "max", maxApproverLen)
+		} else if e.ov.Reject(incident, tw.UID, who) {
 			event(incident, 0, v1.VerdictRejected)
 		}
 	}

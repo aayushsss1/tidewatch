@@ -1,0 +1,73 @@
+{{- if and .Values.approvals.enforceIdentity (or .Values.approvals.forceRender (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy")) }}
+# GENERATED from config/admission by hack/sync-approver-policy.py (make helm-sync). Do not edit.
+# Rejects a TideWorkload write that adds or changes the tidewatch.dev/approve or
+# tidewatch.dev/reject annotation unless the part of its value after the first
+# "@" is the caller's Kubernetes username.
+# This makes the approver recorded in status.overrides[].approvedBy the
+# authenticated caller instead of a self-asserted string. Removing the
+# annotation (which the operator does after consuming it) and updates that
+# leave it unchanged are allowed. Status writes go to the status subresource
+# and are not matched.
+# Requires Kubernetes 1.30+ (ValidatingAdmissionPolicy GA).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "tidewatch.fullname" . }}-approver-identity
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["tidewatch.dev"]
+      apiVersions: ["*"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["tideworkloads"]
+  variables:
+  - name: approve
+    expression: >-
+      has(object.metadata.annotations) && 'tidewatch.dev/approve' in object.metadata.annotations
+      ? object.metadata.annotations['tidewatch.dev/approve'] : ''
+  - name: oldApprove
+    expression: >-
+      oldObject != null && has(oldObject.metadata.annotations) && 'tidewatch.dev/approve' in oldObject.metadata.annotations
+      ? oldObject.metadata.annotations['tidewatch.dev/approve'] : ''
+  - name: reject
+    expression: >-
+      has(object.metadata.annotations) && 'tidewatch.dev/reject' in object.metadata.annotations
+      ? object.metadata.annotations['tidewatch.dev/reject'] : ''
+  - name: oldReject
+    expression: >-
+      oldObject != null && has(oldObject.metadata.annotations) && 'tidewatch.dev/reject' in oldObject.metadata.annotations
+      ? oldObject.metadata.annotations['tidewatch.dev/reject'] : ''
+  validations:
+  # The value is "<incident>@<who>". The operator splits at the FIRST "@", so the
+  # text after the first "@" must be exactly the caller's username (usernames may
+  # themselves contain "@", e.g. emails).
+  - expression: >-
+      variables.approve == '' || variables.approve == variables.oldApprove ||
+      (variables.approve.indexOf('@') > 0 &&
+       variables.approve.substring(variables.approve.indexOf('@') + 1) == request.userInfo.username)
+    messageExpression: >-
+      'the tidewatch.dev/approve annotation must be "<incident>@' + request.userInfo.username +
+      '" (your Kubernetes username); use "kubectl tidewatch approve"'
+    reason: Forbidden
+  - expression: >-
+      variables.reject == '' || variables.reject == variables.oldReject ||
+      (variables.reject.indexOf('@') > 0 &&
+       variables.reject.substring(variables.reject.indexOf('@') + 1) == request.userInfo.username)
+    messageExpression: >-
+      'the tidewatch.dev/reject annotation must be "<incident>@' + request.userInfo.username +
+      '" (your Kubernetes username); use "kubectl tidewatch reject"'
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "tidewatch.fullname" . }}-approver-identity
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "tidewatch.fullname" . }}-approver-identity
+  validationActions: ["Deny"]
+{{- end }}

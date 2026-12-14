@@ -12,7 +12,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	authv1 "k8s.io/api/authentication/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -20,6 +23,8 @@ import (
 
 	v1 "github.com/aayushsss1/tidewatch/api/v1alpha1"
 )
+
+const cmdPending = "pending"
 
 const usage = `usage:
   kubectl tidewatch approve <incident-id> [-n namespace | -A] [--as-user name]
@@ -67,7 +72,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fn = runApprove
 	case "reject":
 		fn = runReject
-	case "pending":
+	case cmdPending:
 		fn = runPending
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command %q\n%s", cmd, usage)
@@ -83,7 +88,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&ns, "n", defNS, "namespace to search (shorthand)")
 	fs.BoolVar(&all, "A", false, "search all namespaces")
 	fs.BoolVar(&all, "all-namespaces", false, "search all namespaces")
-	fs.StringVar(&user, "as-user", defaultUser(), "user recorded in the annotation")
+	fs.StringVar(&user, "as-user", "", "approver recorded in the annotation (default: your Kubernetes username)")
 
 	// Accept the incident id before or after the flags.
 	var id string
@@ -97,7 +102,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if id == "" && fs.NArg() > 0 {
 		id = fs.Arg(0)
 	}
-	if cmd != "pending" && id == "" {
+	if cmd != cmdPending && id == "" {
 		_, _ = fmt.Fprintf(stderr, "%s needs an incident id\n%s", cmd, usage)
 		return 2
 	}
@@ -111,6 +116,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "error:", err)
 		return 1
+	}
+	if cmd != cmdPending && user == "" {
+		cs, err := kubernetes.NewForConfig(cfg)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, "error:", err)
+			return 1
+		}
+		user = whoami(ctx, cs, stderr)
 	}
 	if err := fn(ctx, c, stdout, id, ns, all, user); err != nil {
 		_, _ = fmt.Fprintln(stderr, "error:", err)
@@ -140,6 +153,24 @@ func currentNamespace() string {
 		return "default"
 	}
 	return ns
+}
+
+// whoami returns the caller's Kubernetes username from a SelfSubjectReview, which
+// is what the cluster's approver-identity admission policy checks the annotation
+// against. If the API call fails it falls back to $USER (or "kubectl") and says so
+// on stderr: such an annotation is rejected by a cluster that enforces the policy.
+func whoami(ctx context.Context, cs kubernetes.Interface, stderr io.Writer) string {
+	r, err := cs.AuthenticationV1().SelfSubjectReviews().Create(ctx, &authv1.SelfSubjectReview{}, metav1.CreateOptions{})
+	if err == nil && r.Status.UserInfo.Username != "" {
+		return r.Status.UserInfo.Username
+	}
+	if err == nil {
+		err = errors.New("empty username")
+	}
+	u := defaultUser()
+	_, _ = fmt.Fprintf(stderr, "warning: cannot determine your Kubernetes username (%v); recording %q. "+
+		"Clusters that verify approvers will reject this; pass --as-user with your username.\n", err, u)
+	return u
 }
 
 func defaultUser() string {

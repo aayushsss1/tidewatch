@@ -53,6 +53,7 @@ helm-sync: ## Sync the CRDs and manager RBAC rules from config/ into the Helm ch
 	cp config/crd/bases/*.yaml charts/tidewatch/crds/
 	mkdir -p charts/tidewatch/files
 	cp config/rbac/role.yaml charts/tidewatch/files/role.yaml
+	python3 hack/sync-approver-policy.py
 
 .PHONY: helm-crds
 helm-crds: helm-sync ## Alias for helm-sync.

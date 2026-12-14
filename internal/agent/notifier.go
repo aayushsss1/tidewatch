@@ -113,7 +113,8 @@ func (n *notifier) post(ctx context.Context, text string) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.url, bytes.NewReader(body))
 	if err != nil {
-		log.Error(err, "Building Slack request")
+		// The parse error quotes the webhook URL, which is a secret: log only a fixed message.
+		log.Error(errors.New("invalid webhook URL"), "Building Slack request")
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")

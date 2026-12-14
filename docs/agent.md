@@ -78,7 +78,11 @@ kubectl tidewatch approve <incident-id> -n shop
 kubectl tidewatch reject  <incident-id> -n shop
 ```
 
-The plugin works by annotating the TideWorkloads with `tidewatch.dev/approve: <incident-id>@<user>` (or `tidewatch.dev/reject`), which the engine consumes and removes. You can set the annotation yourself with `kubectl annotate`. The approver is recorded in the override's `approvedBy`. Also, each proposal emits a Kubernetes Event (`OverrideProposed`, `OverrideApproved`, ...) on the affected TideWorkloads.
+The plugin works by annotating the TideWorkloads with `tidewatch.dev/approve: <incident-id>@<user>` (or `tidewatch.dev/reject`), which the engine consumes and removes. The approver is recorded in the override's `approvedBy`. Also, each proposal emits a Kubernetes Event (`OverrideProposed`, `OverrideApproved`, ...) on the affected TideWorkloads.
+
+**Who is the approver.** The plugin asks the API server who you are (a `SelfSubjectReview`) and uses your Kubernetes username, for example `alice@example.com` or `system:serviceaccount:ops:deployer`. `--as-user` overrides it, but on a cluster that verifies approvers a value other than your own username is rejected. If the `SelfSubjectReview` call fails, the plugin falls back to `$USER` and prints a warning on stderr.
+
+**Identity is verified at admission.** The Helm chart (and `config/admission` for kustomize installs) ships a `ValidatingAdmissionPolicy` that rejects a write to a TideWorkload that adds or changes `tidewatch.dev/approve` or `tidewatch.dev/reject` unless the value is `<incident>@<your Kubernetes username>`: the text after the first `@` (the way the operator parses it) must equal your username exactly, so `inc@bob@alice` is refused for `alice`. You cannot approve or reject as someone else, and `approvedBy` is the authenticated caller. Setting the annotation yourself with `kubectl annotate` works when you follow that format. Kubernetes 1.30 or later is required (it is the supported minimum, and `ValidatingAdmissionPolicy` is GA there). Helm renders the policy when the cluster reports that API and `approvals.enforceIdentity` is true (the default); `helm template` and GitOps tools do not report it, so set `approvals.forceRender=true` there. `helm install` prints a note saying whether the policy was rendered. The policy proves who approved, not that they may: restrict `patch` on `tideworkloads` to people you trust to approve. The engine also ignores an approver name longer than 253 bytes and strips control and format characters (such as bidi overrides) from it.
 
 ### Slack
 
