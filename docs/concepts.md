@@ -82,3 +82,15 @@ In plain words:
 - **Shadow mode first.** A policy in `Shadow` mode records what it would do and changes nothing.
 
 **Worst-case cost bound.** The most a wrong or manipulated agent can cost is bounded by the policy: no workload can exceed its `maxReplicas`, the policy as a whole cannot exceed `maxTotalReplicas`, each override lasts at most 2 hours, and the agent can only act as often as its token budget and the approval mode allow. In `Manual` mode that cost is zero until a human approves. The cost of a wrong agent is extra replicas for a bounded time, never an outage caused by scaling down.
+
+## Multi-tenancy and security
+
+Anyone who can create a `TidePolicy` can make the operator act with its own permissions, so three controls limit what a policy can reach.
+
+**Namespace rule.** A policy selects workloads only in its own namespace. Namespaces named in `selector.namespaces` or matched by `selector.namespaceSelector` are ignored when they are not the policy's own: the policy's `NamespaceScope` condition (reason `CrossNamespaceSelectionDisabled`) lists them, a Warning event is emitted once per change, and any `TideWorkload` already created in those namespaces is deleted, so scaling there stops. To let policies span namespaces, run the operator with `--allow-cross-namespace-policies` (chart: `operator.allowCrossNamespacePolicies=true`) and restrict who may create `TidePolicy` objects with RBAC.
+
+**Prometheus URL allowlist.** By default a policy's `spec.prometheus.url` can be anything the operator can reach, including internal services and cloud metadata endpoints. Set `--allowed-prometheus-urls` (chart: `operator.allowedPrometheusURLs`) to a comma-separated list of URLs. A policy URL is accepted only if its scheme and host:port match an entry exactly (host case-insensitive) and its path equals the entry's path or lies below it on a path-segment boundary; URLs with credentials are refused. `http://prom` does not allow `http://prom.evil.com`, and `/prom` does not allow `/prometheus`. A refused URL makes no request and shows reason `PrometheusURLNotAllowed`. Prometheus failures are reported in status only as "Prometheus query failed; see operator logs".
+
+**Bounded Prometheus calls.** `spec.prometheus.timeout` is capped at 30s, and one slow policy delays only its own workloads: each tick reads every policy's Prometheus under a 30s deadline and enforces each policy as soon as its own data is ready.
+
+Also add a Kubernetes `NetworkPolicy` that limits the operator pod's egress to the Prometheus servers, the Kubernetes API and, if the agent is on, the LLM provider and Slack. The allowlist is checked inside the operator; a `NetworkPolicy` enforces the same limit from the network.

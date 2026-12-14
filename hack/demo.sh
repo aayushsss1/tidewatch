@@ -87,7 +87,10 @@ make install deploy IMG="$OP_IMG"
 # Demo only: serve /metrics over plain HTTP so a vanilla ServiceMonitor can scrape it
 # (the kubebuilder default is HTTPS with TokenReview authn, which needs extra RBAC and TLS config).
 OP_DEPLOY=tidewatch-controller-manager
+# The demo policy lives in tidewatch-system and selects workloads in the shop namespace, so it needs the
+# cross-namespace flag (off by default).
 PATCH='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--metrics-secure=false"},
+       {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--allow-cross-namespace-policies"},
        {"op":"add","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"IfNotPresent"}'
 if [ "$ACT2" = true ]; then
   # Act 2: hand the key to the operator through Secret tidewatch-llm (mapped to TIDEWATCH_LLM_API_KEY).

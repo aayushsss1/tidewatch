@@ -12,6 +12,8 @@ kubectl get events -n <ns> --field-selector involvedObject.kind=TideWorkload
 ## No TideWorkloads are created
 
 - Check `kubectl get tidepolicy` for `Workloads` of 0 and read the policy's `Ready` condition message; selection problems are listed there (for example `invalid selector`, `invalid namespaceSelector`, `kind apps/v1/X skipped: no scale subresource`).
+- A policy that names other namespaces selects nothing there unless the operator runs with `--allow-cross-namespace-policies`; its `NamespaceScope` condition (reason `CrossNamespaceSelectionDisabled`) and a Warning event list the ignored namespaces.
+- A `Forecasting` condition or policy `Ready` condition with reason `PrometheusURLNotAllowed` means the URL is not in `--allowed-prometheus-urls`. Status shows only "Prometheus query failed; see operator logs" for other Prometheus failures; the detail is in the operator log.
 - If `selector.namespaces` and `namespaceSelector` are both empty, only the policy's own namespace is searched.
 - `selector.matchLabels` applies to the workloads, not the namespaces. A workload without the labels is not selected.
 - The operator needs RBAC to list and scale the kinds you select; the default RBAC covers Deployments and StatefulSets (`get`, `list`, `watch` and `deployments/scale`, `statefulsets/scale`). Other kinds need extra rules.

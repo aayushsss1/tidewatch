@@ -21,6 +21,13 @@ All notable changes to Tidewatch are documented here. The format follows
 - Operator metrics exposed in Prometheus format, including `tidewatch_blocked_decisions_total` (needed changes held or rejected by a guardrail, conflict or failed write).
 - Tag-driven release workflow (multi-arch image and Helm chart on GHCR, draft GitHub release with `install.yaml`, kubectl plugin archives and checksums) and a PR image build check.
 
+### Security
+
+- A `TidePolicy` now selects workloads only in its own namespace. Naming other namespaces (`selector.namespaces`, `namespaceSelector`) needs the new operator flag `--allow-cross-namespace-policies` (chart value `operator.allowCrossNamespacePolicies`); otherwise those namespaces are ignored, reported in the policy's `NamespaceScope` condition and a Warning event, and TideWorkloads already created there are deleted. **Upgrade note:** cross-namespace policies stop acting until the flag is set.
+- `spec.prometheus.timeout` may not exceed 30s (CRD validation), and the engine clamps it to 30s regardless. Each tick runs every policy's Prometheus reads under their own worker pool and a 30s deadline, so a slow or unreachable Prometheus delays only its own policy. Workloads skipped at the deadline are counted in `tidewatch_phase1_skipped_total`.
+- New operator flag `--allowed-prometheus-urls` (chart value `operator.allowedPrometheusURLs`) restricts the Prometheus URLs policies may use, by scheme, host:port and path prefix. A refused URL makes no request and is reported with reason `PrometheusURLNotAllowed`. Empty keeps today's behaviour (any URL) and the operator logs a recommendation to set it.
+- Prometheus client errors (which can include response bodies) no longer appear in TideWorkload or TidePolicy status; status says "Prometheus query failed; see operator logs" and the detail goes to the operator log.
+
 ### Changed
 
 - `TidewatchEngineHeld` now alerts on blocked changes (`tidewatch_blocked_decisions_total`) instead of every held decision, so right-sized workloads no longer trigger it. The alert rules have `promtool test rules` unit tests in CI.

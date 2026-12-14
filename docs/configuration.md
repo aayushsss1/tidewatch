@@ -19,8 +19,8 @@ Durations use Go syntax (`30s`, `10m`, `168h`). Quantities that are decimals (`h
 | `mode` | `Shadow` or `Active` | `Shadow` | `Shadow` records decisions without changing replicas; `Active` enforces them on the scale subresource. |
 | `prometheus.url` | string, required | | Prometheus base URL for load history. |
 | `prometheus.timeout` | duration | `5s` | Query timeout. |
-| `selector.namespaces` | list of strings | policy's namespace | Namespaces to select from. Unioned with `namespaceSelector`; when both are empty the policy's own namespace is used. |
-| `selector.namespaceSelector` | label selector | none | Selects namespaces by label. |
+| `selector.namespaces` | list of strings | policy's namespace | Namespaces to select from. Unioned with `namespaceSelector`; when both are empty the policy's own namespace is used. Namespaces other than the policy's own are ignored unless the operator runs with `--allow-cross-namespace-policies`. |
+| `selector.namespaceSelector` | label selector | none | Selects namespaces by label. The same rule applies: only the policy's own namespace counts unless cross-namespace policies are allowed. |
 | `selector.matchLabels`, `selector.matchExpressions` | label selector | everything | Selects the workloads by their labels. |
 | `selector.kinds` | list of `{apiVersion, kind}`, at least 1, required | | Kinds to manage, for example `apps/v1 Deployment`. A kind must have a scale subresource; others are skipped and reported in the policy's conditions. |
 | `load.defaultProfile` | string, required | | Name of the profile in `load.profiles` used unless a workload overrides it. |
@@ -143,6 +143,8 @@ A past incident. The operator records these when agent incidents end (`source: r
 | `--agent-workers` | `4` | Parallel agent investigations. |
 | `--agent-token-budget-per-hour` | `200000` | LLM tokens the agent may spend per clock hour. |
 | `--slack-webhook-secret` | empty | Name of a Secret in the operator namespace whose `webhookUrl` key holds a Slack incoming-webhook URL. |
+| `--allow-cross-namespace-policies` | `false` | Let a TidePolicy select workloads outside its own namespace (`selector.namespaces`, `namespaceSelector`). When off, other namespaces are ignored and reported in the policy's `NamespaceScope` condition. |
+| `--allowed-prometheus-urls` | empty | Comma-separated Prometheus URLs policies may use. Empty accepts any URL. See [Multi-tenancy and security](concepts.md#multi-tenancy-and-security). |
 | `--workers` | `8` | Parallel workers evaluating workloads. |
 | `--dry-run` | `false` | Never write the scale subresource, whatever the policy mode. |
 | `--default-time-to-ready` | `60s` | Pod startup time assumed until enough startups have been observed. |

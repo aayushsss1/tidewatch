@@ -24,6 +24,7 @@ const (
 	kindDeployment = "Deployment"
 	webName        = "web"
 	kindRollout    = "Rollout"
+	tideKey        = "tide"
 	argoGroup      = "argoproj.io"
 )
 
@@ -63,7 +64,7 @@ func newResolver(objs ...client.Object) *Resolver {
 }
 
 func TestResolveAll_SelectsByLabelAcrossNamespaces(t *testing.T) {
-	lbl := map[string]string{"tide": "on"}
+	lbl := map[string]string{tideKey: "on"}
 	r := newResolver(
 		deploy("a", webName, lbl),
 		deploy("b", "api", lbl),
@@ -123,7 +124,7 @@ func strictResolver(objs ...client.Object) *Resolver {
 }
 
 func TestResolveAll_CrossNamespaceDisabledKeepsOwnNamespaceOnly(t *testing.T) {
-	lbl := map[string]string{"tide": "on"}
+	lbl := map[string]string{tideKey: "on"}
 	r := strictResolver(deploy("a", webName, lbl), deploy("b", "api", lbl), deploy("c", "db", lbl))
 	p := policy("a", "p", selector([]string{"c", "a", "b"}, lbl, deployKind))
 	res, err := r.ResolveAll(context.Background(), []v1.TidePolicy{p})
@@ -154,12 +155,13 @@ func TestResolveAll_CrossNamespaceDisabledForeignOnlySelectsNothing(t *testing.T
 }
 
 func TestResolveAll_CrossNamespaceDisabledEmptyNamespaceSelector(t *testing.T) {
-	nss := []client.Object{
+	objs := []client.Object{
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "a"}},
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "b"}},
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system"}},
+		deploy("a", webName, nil), deploy("b", webName, nil), deploy("kube-system", "dns", nil),
 	}
-	r := strictResolver(append(nss, deploy("a", webName, nil), deploy("b", webName, nil), deploy("kube-system", "dns", nil))...)
+	r := strictResolver(objs...)
 	sel := selector(nil, nil, deployKind)
 	sel.NamespaceSelector = &metav1.LabelSelector{} // matches every namespace
 	res, err := r.ResolveAll(context.Background(), []v1.TidePolicy{policy("a", "p", sel)})
@@ -176,7 +178,7 @@ func TestResolveAll_CrossNamespaceDisabledEmptyNamespaceSelector(t *testing.T) {
 }
 
 func TestResolveAll_CrossNamespaceAllowedKeepsOldBehaviour(t *testing.T) {
-	lbl := map[string]string{"tide": "on"}
+	lbl := map[string]string{tideKey: "on"}
 	r := newResolver(deploy("a", webName, lbl), deploy("b", "api", lbl))
 	p := policy("a", "p", selector([]string{"a", "b"}, lbl, deployKind))
 	res, err := r.ResolveAll(context.Background(), []v1.TidePolicy{p})

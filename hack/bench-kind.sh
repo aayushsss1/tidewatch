@@ -137,6 +137,7 @@ setup_cluster() {
   # Same demo-only patch as hack/demo.sh: plain-HTTP /metrics so a vanilla ServiceMonitor can scrape it.
   k -n "$POLICY_NS" patch deployment "$OP_DEPLOY" --type=json -p '[
     {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--metrics-secure=false"},
+    {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--allow-cross-namespace-policies"},
     {"op":"add","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"IfNotPresent"}]'
   k -n "$POLICY_NS" rollout status "deployment/$OP_DEPLOY" --timeout=3m
   k apply -f demo/operator/servicemonitor.yaml
