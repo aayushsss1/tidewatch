@@ -1,6 +1,10 @@
 # Build the manager binary
+# Base images are pinned by multi-arch index digest (linux/amd64 and linux/arm64) for reproducible builds.
+# To refresh, resolve the tag again and replace the digests here and in demo/Dockerfile and .devcontainer/devcontainer.json:
+#   docker buildx imagetools inspect golang:1.26 | head -3
+#   docker buildx imagetools inspect gcr.io/distroless/static:nonroot | head -3
 # Override BASE_IMAGE to build from another registry, e.g. docker.io/library/golang:1.26
-ARG BASE_IMAGE=golang:1.26
+ARG BASE_IMAGE=golang:1.26@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f
 FROM --platform=${BUILDPLATFORM} ${BASE_IMAGE} AS builder
 ARG TARGETOS
 ARG TARGETARCH
@@ -27,7 +31,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o ma
 
 # Use distroless as minimal base image to package the manager binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
-FROM gcr.io/distroless/static:nonroot
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 WORKDIR /
 COPY --from=builder /workspace/manager .
 USER 65532:65532
