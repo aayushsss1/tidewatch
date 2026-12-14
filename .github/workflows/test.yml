@@ -51,7 +51,7 @@ jobs:
           cache-dependency-path: scripts/bench/requirements.txt
 
       - name: Install requirements
-        run: python -m pip install -r scripts/bench/requirements.txt
+        run: python -m pip install --require-hashes -r scripts/bench/requirements.txt
 
       - name: Run pytest
         run: python -m pytest scripts/bench
