@@ -78,7 +78,11 @@ kubectl tidewatch approve <incident-id> -n shop
 kubectl tidewatch reject  <incident-id> -n shop
 ```
 
-The plugin works by annotating the TideWorkloads with `tidewatch.dev/approve: <incident-id>@<user>` (or `tidewatch.dev/reject`), which the engine consumes and removes. You can set the annotation yourself with `kubectl annotate`. The approver is recorded in the override's `approvedBy`. Also, each proposal emits a Kubernetes Event (`OverrideProposed`, `OverrideApproved`, ...) on the affected TideWorkloads.
+The plugin works by annotating the TideWorkloads with `tidewatch.dev/approve: <incident-id>@<user>` (or `tidewatch.dev/reject`), which the engine consumes and removes. The approver is recorded in the override's `approvedBy`. Also, each proposal emits a Kubernetes Event (`OverrideProposed`, `OverrideApproved`, ...) on the affected TideWorkloads.
+
+**Who is the approver.** The plugin asks the API server who you are (a `SelfSubjectReview`) and uses your Kubernetes username, for example `alice@example.com` or `system:serviceaccount:ops:deployer`. `--as-user` overrides it, but on a cluster that verifies approvers a value other than your own username is rejected. If the `SelfSubjectReview` call fails, the plugin falls back to `$USER` and prints a warning on stderr.
+
+**Identity is verified at admission.** The Helm chart (and `config/admission` for kustomize installs) ships a `ValidatingAdmissionPolicy` that rejects a write to a TideWorkload that adds or changes `tidewatch.dev/approve` unless the value ends with `@<your Kubernetes username>`. So you cannot approve as someone else, and `approvedBy` is the authenticated caller. Setting the annotation yourself with `kubectl annotate` works when you follow that format. The policy needs Kubernetes 1.30 or later (`ValidatingAdmissionPolicy` is GA there). Helm renders it only when the cluster serves that API and `approvals.enforceIdentity` is true (the default). On older clusters the annotation is not verified: anyone who can patch TideWorkloads can approve, and the recorded name is self-asserted, so restrict `patch` on `tideworkloads` to people you trust to approve. The kustomize base includes the policy; remove `../admission` from `config/default/kustomization.yaml` on a cluster older than 1.30. The engine also ignores an approver name longer than 253 bytes and strips control characters from the name.
 
 ### Slack
 

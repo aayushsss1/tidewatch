@@ -31,6 +31,10 @@ operator:
   # --slack-webhook-secret: Secret (same namespace, key "webhookUrl") holding the Slack webhook for Manual approval. Empty disables Slack. A Role limited to this one Secret is rendered only when set.
   slackWebhookSecret: ""
 
+approvals:
+  # Render a ValidatingAdmissionPolicy that only lets a user set the tidewatch.dev/approve annotation to "<incident>@<their own Kubernetes username>", so the recorded approver is authenticated. Needs Kubernetes 1.30+ (silently skipped when the API is absent).
+  enforceIdentity: true
+
 agent:
   # --llm-provider: "none", "anthropic" or "openai" (any OpenAI-compatible server; see llm.baseURL). The agent is disabled with "none".
   provider: none

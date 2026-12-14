@@ -1,0 +1,37 @@
+# Rejects a TideWorkload write that adds or changes the tidewatch.dev/approve
+# annotation unless its value ends with "@<the caller's Kubernetes username>".
+# This makes the approver recorded in status.overrides[].approvedBy the
+# authenticated caller instead of a self-asserted string. Removing the
+# annotation (which the operator does after consuming it) and updates that
+# leave it unchanged are allowed. Status writes go to the status subresource
+# and are not matched.
+# Requires Kubernetes 1.30+ (ValidatingAdmissionPolicy GA).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: approver-identity
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["tidewatch.dev"]
+      apiVersions: ["*"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["tideworkloads"]
+  variables:
+  - name: new
+    expression: >-
+      has(object.metadata.annotations) && 'tidewatch.dev/approve' in object.metadata.annotations
+      ? object.metadata.annotations['tidewatch.dev/approve'] : ''
+  - name: old
+    expression: >-
+      oldObject != null && has(oldObject.metadata.annotations) && 'tidewatch.dev/approve' in oldObject.metadata.annotations
+      ? oldObject.metadata.annotations['tidewatch.dev/approve'] : ''
+  validations:
+  - expression: >-
+      variables.new == '' || variables.new == variables.old ||
+      variables.new.endsWith('@' + request.userInfo.username)
+    messageExpression: >-
+      'the tidewatch.dev/approve annotation must end with "@' + request.userInfo.username +
+      '" (your Kubernetes username); use "kubectl tidewatch approve"'
+    reason: Forbidden

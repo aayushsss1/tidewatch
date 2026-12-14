@@ -1,0 +1,45 @@
+{{- if and .Values.approvals.enforceIdentity (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+# Rejects a TideWorkload write that adds or changes the tidewatch.dev/approve
+# annotation unless its value ends with "@<caller's Kubernetes username>".
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "tidewatch.fullname" . }}-approver-identity
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["tidewatch.dev"]
+      apiVersions: ["*"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["tideworkloads"]
+  variables:
+  - name: new
+    expression: >-
+      has(object.metadata.annotations) && 'tidewatch.dev/approve' in object.metadata.annotations
+      ? object.metadata.annotations['tidewatch.dev/approve'] : ''
+  - name: old
+    expression: >-
+      oldObject != null && has(oldObject.metadata.annotations) && 'tidewatch.dev/approve' in oldObject.metadata.annotations
+      ? oldObject.metadata.annotations['tidewatch.dev/approve'] : ''
+  validations:
+  - expression: >-
+      variables.new == '' || variables.new == variables.old ||
+      variables.new.endsWith('@' + request.userInfo.username)
+    messageExpression: >-
+      'the tidewatch.dev/approve annotation must end with "@' + request.userInfo.username +
+      '" (your Kubernetes username); use "kubectl tidewatch approve"'
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "tidewatch.fullname" . }}-approver-identity
+  labels:
+    {{- include "tidewatch.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "tidewatch.fullname" . }}-approver-identity
+  validationActions: ["Deny"]
+{{- end }}

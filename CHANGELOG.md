@@ -21,6 +21,12 @@ All notable changes to Tidewatch are documented here. The format follows
 - Operator metrics exposed in Prometheus format, including `tidewatch_blocked_decisions_total` (needed changes held or rejected by a guardrail, conflict or failed write).
 - Tag-driven release workflow (multi-arch image and Helm chart on GHCR, draft GitHub release with `install.yaml`, kubectl plugin archives and checksums) and a PR image build check.
 
+### Security
+
+- Approver identity is verified: a `ValidatingAdmissionPolicy` (Helm value `approvals.enforceIdentity`, default true, and `config/admission`; Kubernetes 1.30+) rejects a `tidewatch.dev/approve` annotation that does not end with `@<caller's Kubernetes username>`. `kubectl tidewatch approve|reject` now uses the caller's username from a `SelfSubjectReview` instead of `$USER`. The engine ignores approver names over 253 bytes and strips control characters.
+- The Slack webhook URL is trimmed and validated (https, host present) at startup, and is no longer written to logs when building the request fails.
+- Go toolchain pinned to go1.26.12 (go.mod `toolchain` line) so release binaries get the patched standard library; golang.org/x/net, google.golang.org/grpc, OpenTelemetry and prometheus/prometheus bumped to fixed versions.
+
 ### Changed
 
 - `TidewatchEngineHeld` now alerts on blocked changes (`tidewatch_blocked_decisions_total`) instead of every held decision, so right-sized workloads no longer trigger it. The alert rules have `promtool test rules` unit tests in CI.

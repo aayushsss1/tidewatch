@@ -3,12 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	authv1 "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	kfake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -121,5 +125,35 @@ func TestPending_ListsRows(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "inc-2") {
 		t.Fatal("namespace filter ignored")
+	}
+}
+
+func TestWhoami_UsesSelfSubjectReview(t *testing.T) {
+	cs := kfake.NewSimpleClientset()
+	cs.PrependReactor("create", "selfsubjectreviews", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, &authv1.SelfSubjectReview{Status: authv1.SelfSubjectReviewStatus{
+			UserInfo: authv1.UserInfo{Username: "oidc:alice@example.com"}}}, nil
+	})
+	var stderr bytes.Buffer
+	if got := whoami(context.Background(), cs, &stderr); got != "oidc:alice@example.com" {
+		t.Fatalf("got %q", got)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected warning: %q", stderr.String())
+	}
+}
+
+func TestWhoami_FallsBackWithWarning(t *testing.T) {
+	t.Setenv("USER", "localuser")
+	cs := kfake.NewSimpleClientset()
+	cs.PrependReactor("create", "selfsubjectreviews", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("the server could not find the requested resource")
+	})
+	var stderr bytes.Buffer
+	if got := whoami(context.Background(), cs, &stderr); got != "localuser" {
+		t.Fatalf("got %q", got)
+	}
+	if !strings.Contains(stderr.String(), "warning") || !strings.Contains(stderr.String(), "--as-user") {
+		t.Fatalf("stderr %q should warn and mention --as-user", stderr.String())
 	}
 }

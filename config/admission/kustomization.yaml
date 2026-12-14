@@ -1,0 +1,7 @@
+# Needs Kubernetes 1.30+ (ValidatingAdmissionPolicy GA). Not part of
+# config/default's base on older clusters: remove "../admission" there.
+resources:
+- approver-identity-policy.yaml
+- approver-identity-binding.yaml
+configurations:
+- kustomizeconfig.yaml
