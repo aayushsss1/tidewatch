@@ -3,6 +3,9 @@
 # To refresh, resolve the tag again and replace the digests here and in demo/Dockerfile and .devcontainer/devcontainer.json:
 #   docker buildx imagetools inspect golang:1.26 | head -3
 #   docker buildx imagetools inspect gcr.io/distroless/static:nonroot | head -3
+# Refresh at least monthly and whenever a Go or distroless security release ships. The image sets
+# GOTOOLCHAIN=local, so the golang digest alone decides the Go standard library that ships: move it together
+# with the `toolchain` line in go.mod so CI binaries and the image use the same Go release.
 # Override BASE_IMAGE to build from another registry, e.g. docker.io/library/golang:1.26
 ARG BASE_IMAGE=golang:1.26@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f
 FROM --platform=${BUILDPLATFORM} ${BASE_IMAGE} AS builder
