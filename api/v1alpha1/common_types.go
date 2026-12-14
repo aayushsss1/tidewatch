@@ -181,6 +181,14 @@ const (
 	CondAnnotationsIgnored = "AnnotationsIgnored"
 	CondReady              = "Ready"
 	CondAgentAvailable     = "AgentAvailable"
+	// CondNamespaceScope is set on a TidePolicy only while some namespaces it names
+	// are ignored because cross-namespace policies are disabled.
+	CondNamespaceScope = "NamespaceScope"
+
+	// ReasonCrossNamespaceDisabled is the NamespaceScope reason when namespaces were dropped.
+	ReasonCrossNamespaceDisabled = "CrossNamespaceSelectionDisabled"
+	// ReasonPrometheusURLNotAllowed marks a Prometheus URL rejected by the operator allowlist.
+	ReasonPrometheusURLNotAllowed = "PrometheusURLNotAllowed"
 
 	AnnoPaused       = "tidewatch.dev/paused"
 	AnnoMinReplicas  = "tidewatch.dev/min-replicas"

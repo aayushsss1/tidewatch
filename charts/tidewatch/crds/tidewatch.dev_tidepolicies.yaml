@@ -229,7 +229,13 @@ spec:
                 properties:
                   timeout:
                     default: 5s
+                    description: |-
+                      Timeout bounds each request to Prometheus. It may not exceed 30s, so one
+                      policy cannot hold the engine's workers for long.
                     type: string
+                    x-kubernetes-validations:
+                    - message: timeout must be at most 30s
+                      rule: duration(self) <= duration('30s')
                   url:
                     minLength: 1
                     type: string

@@ -36,6 +36,10 @@ type Resolver struct {
 	// ScaleSupport is the scale-subresource discovery check. Nil means every
 	// kind is assumed to support scale.
 	ScaleSupport ScaleSupport
+	// AllowCrossNamespace lets a policy select workloads outside its own
+	// namespace. When false, namespaces other than the policy's own are dropped
+	// and reported in Resolution.Dropped.
+	AllowCrossNamespace bool
 }
 
 // Resolution is the outcome of ResolveAll. Issues holds, per policy, messages
@@ -44,6 +48,9 @@ type Resolver struct {
 type Resolution struct {
 	Targets map[v1.PolicyRef][]Target
 	Issues  map[v1.PolicyRef][]string
+	// Dropped lists, per policy, the sorted namespaces its selectors named
+	// that were ignored because cross-namespace selection is disabled.
+	Dropped map[v1.PolicyRef][]string
 }
 
 // skippable reports whether a list error means "this kind/namespace is
@@ -84,6 +91,7 @@ type targetKey struct{ apiVersion, kind, namespace, name string }
 // ResolveAll resolves every policy at once so multi-policy conflicts are visible.
 func (r *Resolver) ResolveAll(ctx context.Context, policies []v1.TidePolicy) (Resolution, error) {
 	issues := map[v1.PolicyRef][]string{}
+	dropped := map[v1.PolicyRef][]string{}
 	out := make(map[v1.PolicyRef][]Target, len(policies))
 	owners := map[targetKey][]v1.PolicyRef{}
 
@@ -99,6 +107,13 @@ func (r *Resolver) ResolveAll(ctx context.Context, policies []v1.TidePolicy) (Re
 		}
 		if namespaces == nil { // invalid namespaceSelector: policy gets no targets
 			continue
+		}
+		if !r.AllowCrossNamespace {
+			var foreign []string
+			namespaces, foreign = splitOwn(namespaces, p.Namespace)
+			if len(foreign) > 0 {
+				dropped[ref] = foreign
+			}
 		}
 		sel, err := metav1.LabelSelectorAsSelector(&p.Spec.Selector.LabelSelector)
 		if err != nil {
@@ -170,7 +185,20 @@ func (r *Resolver) ResolveAll(ctx context.Context, policies []v1.TidePolicy) (Re
 		}
 		out[ref] = ts
 	}
-	return Resolution{Targets: out, Issues: issues}, nil
+	return Resolution{Targets: out, Issues: issues, Dropped: dropped}, nil
+}
+
+// splitOwn partitions namespaces into the policy's own namespace (kept, if
+// present) and every other one.
+func splitOwn(namespaces []string, own string) (kept, foreign []string) {
+	for _, ns := range namespaces {
+		if ns == own {
+			kept = append(kept, ns)
+		} else {
+			foreign = append(foreign, ns)
+		}
+	}
+	return kept, foreign
 }
 
 // namespaces returns the union of listed and selected namespaces, or the
