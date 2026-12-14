@@ -24,7 +24,7 @@ Forecasts cannot see a flash sale coming, but people can. So an LLM agent invest
 - **Memory.** Past incidents are stored as `TideEpisode` resources and retrieved as similar cases.
 - **Works with any provider.** Anthropic, or any OpenAI-compatible server, including local models.
 - **Observable.** Prometheus metrics, a Grafana dashboard and alert rules in the Helm chart.
-- **Benchmarked.** A trace-driven simulator compares Tidewatch with HPA, KEDA, a rule-based baseline and an oracle; on 418 simulated runs the agent prevents 96% of HPA's breach-minutes.
+- **Benchmarked.** A trace-driven simulator compares Tidewatch with HPA, KEDA, a rule-based baseline and an oracle; on 418 simulated runs the agent prevents 96% of HPA's breach-minutes, level with a regex rule over the ops note but holding more spare capacity.
 
 ## Architecture
 
