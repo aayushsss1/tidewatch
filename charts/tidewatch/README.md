@@ -40,7 +40,7 @@ helm upgrade tidewatch ./charts/tidewatch -n tidewatch-system --set agent.provid
 | `serviceAccount.create` / `.name` / `.annotations` | `true` / `""` / `{}` | ServiceAccount settings. |
 | `replicaCount` | `1` | Replicas; more than 1 needs `leaderElection.enabled`. |
 | `leaderElection.enabled` | `true` | `--leader-elect` and its Role. |
-| `operator.workers` | `8` | `--workers`. |
+| `operator.workers` | `8` | `--workers`: parallel evaluation workers, shared across policies (each gets an equal share, at least one). |
 | `operator.dryRun` | `false` | `--dry-run`: never write the scale subresource. |
 | `operator.defaultTimeToReady` | `60s` | `--default-time-to-ready`. |
 | `operator.allowCrossNamespacePolicies` | `false` | `--allow-cross-namespace-policies`: let a TidePolicy select workloads outside its own namespace. Off by default: a policy then acts only on its own namespace. Turn it on only if every namespace allowed to create TidePolicies is trusted with every namespace the policies can reach. |

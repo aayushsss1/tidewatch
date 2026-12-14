@@ -5,6 +5,8 @@ metadata:
     app.kubernetes.io/name: tidewatch
     app.kubernetes.io/managed-by: kustomize
   name: tidepolicy-sample
+  # A policy selects workloads only in its own namespace (here: the namespace you apply it in);
+  # naming other namespaces needs the operator flag --allow-cross-namespace-policies.
 spec:
   mode: Shadow
   prometheus:

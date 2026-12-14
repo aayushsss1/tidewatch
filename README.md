@@ -55,7 +55,7 @@ helm install tidewatch ./charts/tidewatch -n tidewatch-system --create-namespace
 #   -n tidewatch-system --create-namespace
 ```
 
-Then create a `TidePolicy` (it starts in `Shadow` mode) and watch the decisions. Copy `config/samples/tidewatch_v1alpha1_tidepolicy.yaml`, set your `prometheus.url`, namespaces and load query, and apply it:
+Then create a `TidePolicy` (it starts in `Shadow` mode) and watch the decisions. Copy `config/samples/tidewatch_v1alpha1_tidepolicy.yaml`, set your `prometheus.url` and load query, and apply it in the namespace of the workloads (a policy selects workloads only in its own namespace unless the operator runs with `--allow-cross-namespace-policies`):
 
 ```sh
 kubectl apply -f policy.yaml
