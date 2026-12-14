@@ -42,6 +42,8 @@ const (
 	defaultPhase1Deadline = 30 * time.Second
 	// defaultStepWait is how long a tick waits for policies before moving on.
 	defaultStepWait = 2 * time.Second
+	// phase2Deadline bounds one policy's enforcement and status writes.
+	phase2Deadline = 60 * time.Second
 	// promLogEvery rate-limits the error log of Prometheus failures per policy.
 	promLogEvery        = time.Minute
 	reasonURLNotAllowed = v1.ReasonPrometheusURLNotAllowed
@@ -107,6 +109,9 @@ type Engine struct {
 	// skipped by later ticks, and its workloads are not pruned.
 	inflight map[v1.PolicyRef]map[types.UID]struct{}
 	promLog  map[v1.PolicyRef]time.Time // last error log per policy
+	// expired queues expiry decisions per workload until its next evaluation.
+	expired map[types.UID][]v1.Decision
+	passes  sync.WaitGroup // background passes, joined when Start returns
 }
 
 // New builds an Engine, applying defaults to opts.
@@ -143,6 +148,7 @@ func New(c client.Client, opts Options) *Engine {
 		c: c, scale: opts.Scale, opts: opts, clock: opts.Clock, ov: opts.Overrides,
 		states: map[types.UID]*wlState{}, proms: map[string]*promEntry{}, snaps: map[types.UID]Snapshot{},
 		inflight: map[v1.PolicyRef]map[types.UID]struct{}{}, promLog: map[v1.PolicyRef]time.Time{},
+		expired:  map[types.UID][]v1.Decision{},
 		debounce: signal.NewDebouncer(), notesCache: map[v1.PolicyRef]*notesEntry{},
 	}
 }
@@ -158,6 +164,7 @@ func (e *Engine) Start(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			t.Stop()
+			e.passes.Wait() // let in-flight passes finish their writes; ctx is cancelled, so they fail fast
 			return nil
 		case <-t.C():
 		}
@@ -243,7 +250,7 @@ func (e *Engine) startGroup(
 	e.mu.Unlock()
 
 	done := make(chan struct{})
-	go func() {
+	e.passes.Go(func() {
 		defer func() {
 			e.mu.Lock()
 			delete(e.inflight, ref)
@@ -262,8 +269,14 @@ func (e *Engine) startGroup(
 				items = append(items, it)
 			}
 		}
-		e.phase2(ctx, items, e.knownFor(list, ref, idxs))
-	}()
+		// Enforcement gets its own bound so a hung API call cannot keep the policy in flight forever.
+		p2ctx, cancel2 := ctx, context.CancelFunc(func() {})
+		if e.opts.Phase1Deadline > 0 {
+			p2ctx, cancel2 = context.WithTimeout(ctx, phase2Deadline)
+		}
+		defer cancel2()
+		e.phase2(p2ctx, items, e.knownFor(list, ref, idxs))
+	})
 	return done
 }
 
@@ -325,6 +338,20 @@ func (e *Engine) prune(list *v1.TideWorkloadList) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	for uid := range e.expired {
+		if _, ok := live[uid]; !ok {
+			delete(e.expired, uid)
+		}
+	}
+	policies := map[v1.PolicyRef]struct{}{}
+	for i := range list.Items {
+		policies[list.Items[i].Spec.PolicyRef] = struct{}{}
+	}
+	for ref := range e.promLog {
+		if _, ok := policies[ref]; !ok {
+			delete(e.promLog, ref)
+		}
+	}
 	for uid, st := range e.states {
 		if _, ok := live[uid]; ok {
 			continue
@@ -457,6 +484,7 @@ func (e *Engine) prepare(ctx context.Context, tw *v1.TideWorkload) *item {
 		e.publishLiveState(it)
 	}()
 	it.events, st.events = st.events, nil
+	it.events = append(it.events, e.takeExpired(tw.UID)...)
 	e.consumeAnnotations(ctx, it)
 	if e.ov != nil { // decisions recorded by the agent investigator, oldest first
 		it.events = append(it.events, e.ov.TakeDecisions(tw.UID)...)

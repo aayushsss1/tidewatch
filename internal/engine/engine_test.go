@@ -1050,6 +1050,30 @@ var _ = Describe("Engine", func() {
 			Expect(statusOf("nolower").Decisions[0].IncidentID).To(BeEmpty())
 		})
 
+		It("expires an approval of a policy whose pass is still running without touching its state", func() {
+			newPolicy(v1.ModeActive, nil)
+			newWorkload("busy", 2)
+			e := New(k8sClient, Options{
+				Clock: clk, Overrides: store, Phase1Deadline: 2 * time.Second, StepWait: 200 * time.Millisecond,
+				PromFactory: func(string, time.Duration) (prom.Querier, error) { return blockedQuerier{}, nil },
+			})
+			DeferCleanup(func() {
+				Eventually(func() int {
+					e.mu.Lock()
+					defer e.mu.Unlock()
+					return len(e.inflight)
+				}, 5*time.Second).Should(BeZero())
+			})
+			e.Step(ctx) // starts the pass, which stays blocked on Prometheus
+			Expect(store.AddPending(uidOf("busy"), pending(inc1, 6, trough.Add(time.Minute)))).Error().NotTo(HaveOccurred())
+			clk.Step(10 * time.Minute)
+			e.Step(ctx) // syncOverrides expires the approval while the first pass still owns the state; run with -race
+			e.mu.Lock()
+			queued := len(e.expired[uidOf("busy")])
+			e.mu.Unlock()
+			Expect(queued).To(Equal(1))
+		})
+
 		It("refreshes override gauges and drops observed load while Prometheus is down", func() {
 			newPolicy(v1.ModeActive, nil)
 			newWorkload("stale", 2)

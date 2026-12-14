@@ -145,7 +145,7 @@ A past incident. The operator records these when agent incidents end (`source: r
 | `--slack-webhook-secret` | empty | Name of a Secret in the operator namespace whose `webhookUrl` key holds a Slack incoming-webhook URL. |
 | `--allow-cross-namespace-policies` | `false` | Let a TidePolicy select workloads outside its own namespace (`selector.namespaces`, `namespaceSelector`). When off, other namespaces are ignored and reported in the policy's `NamespaceScope` condition. |
 | `--allowed-prometheus-urls` | empty | Comma-separated Prometheus URLs policies may use. Empty accepts any URL. See [Multi-tenancy and security](concepts.md#multi-tenancy-and-security). |
-| `--workers` | `8` | Parallel workers evaluating workloads, shared by all policies: each policy gets an equal share (at least one), so a stuck policy cannot hold the others up. |
+| `--workers` | `8` | Parallel workers evaluating workloads, divided among the policies evaluated in a tick: each gets `max(1, workers / policies)`, so a stuck policy cannot hold the others up. Total concurrency is therefore at most `max(workers, policies)` (passes still running from earlier ticks can add to it briefly). |
 | `--dry-run` | `false` | Never write the scale subresource, whatever the policy mode. |
 | `--default-time-to-ready` | `60s` | Pod startup time assumed until enough startups have been observed. |
 | `--metrics-bind-address` | `0` (off) | Metrics address, for example `:8443`. |
