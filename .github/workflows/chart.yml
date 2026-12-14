@@ -30,7 +30,7 @@ jobs:
           helm lint charts/tidewatch --set serviceMonitor.enabled=true --set llm.baseURL=http://llm.example
           helm lint charts/tidewatch --set grafanaDashboard.enabled=true --set prometheusRule.enabled=true
           helm lint charts/tidewatch -f charts/tidewatch/ci/verified-metrics-tls-values.yaml
-          helm lint charts/tidewatch --set serviceMonitor.enabled=true --set serviceMonitor.tlsCA.secretName=metrics-ca
+          helm lint charts/tidewatch --set serviceMonitor.enabled=true --set metrics.existingCertSecret=metrics-cert --set serviceMonitor.tlsCA.secretName=metrics-ca
 
       - name: Validate dashboard JSON
         run: |
@@ -72,10 +72,10 @@ jobs:
 
       - name: Validate rendered manifests
         run: |
-          for extra in "" "-f charts/tidewatch/ci/verified-metrics-tls-values.yaml" "--set serviceMonitor.enabled=true --set serviceMonitor.tlsCA.configMapName=metrics-ca" "--set serviceMonitor.enabled=true --set metrics.secure=false --set replicaCount=2" "--set grafanaDashboard.enabled=true --set prometheusRule.enabled=true --set prometheusRule.labels.release=kps"; do
+          for extra in "" "-f charts/tidewatch/ci/verified-metrics-tls-values.yaml" "--set serviceMonitor.enabled=true --set metrics.existingCertSecret=metrics-cert --set serviceMonitor.tlsCA.configMapName=metrics-ca" "--set serviceMonitor.enabled=true --set metrics.secure=false --set replicaCount=2" "--set grafanaDashboard.enabled=true --set prometheusRule.enabled=true --set prometheusRule.labels.release=kps"; do
             helm template tidewatch charts/tidewatch -n tidewatch-system $extra | kubeconform -strict -summary -ignore-missing-schemas \
               -schema-location default \
-              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/d2e317b7e8745be8edec578f8fab731be1a4a345/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
           done
 
   install:

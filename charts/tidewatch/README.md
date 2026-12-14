@@ -59,8 +59,9 @@ helm upgrade tidewatch ./charts/tidewatch -n tidewatch-system --set agent.provid
 | `serviceMonitor.enabled` | `false` | Create a Prometheus Operator ServiceMonitor. |
 | `serviceMonitor.interval`, `.scrapeTimeout`, `.labels` | unset | ServiceMonitor tuning. |
 | `serviceMonitor.insecureSkipVerify` | `true` | Skip verification of the self-signed metrics cert. Ignored when a CA is configured. |
-| `serviceMonitor.tlsCA.secretName` / `.configMapName` / `.key` | unset / unset / `ca.crt` | CA that Prometheus trusts for the metrics cert (same namespace as the release; set one). |
+| `serviceMonitor.tlsCA.secretName` / `.configMapName` / `.key` | unset / unset / `ca.crt` | CA that Prometheus trusts for the metrics cert (same namespace as the release; set one). Requires `metrics.existingCertSecret` or cert-manager. |
 | `serviceMonitor.serverName` | `<metrics-service>.<ns>.svc` | TLS server name to verify when a CA is configured. |
+| `metrics.existingCertSecret` | `""` | Existing Secret (`tls.crt`, `tls.key`) the manager serves for metrics; use with `serviceMonitor.tlsCA`. Exclusive with cert-manager. |
 | `metrics.certManager.enabled` | `false` | cert-manager issues the metrics serving cert, the manager mounts it and the ServiceMonitor verifies it. |
 | `metrics.certManager.issuerRef` / `.secretName` | `{}` / `<release>-metrics-cert` | Existing (Cluster)Issuer to use instead of a chart-owned self-signed Issuer; Secret name. |
 | `grafanaDashboard.enabled` | `false` | Render a ConfigMap with the Grafana dashboard. See [docs/observability.md](../../docs/observability.md). |
@@ -90,9 +91,10 @@ By default the manager serves a self-signed certificate that Prometheus cannot v
 helm upgrade --install tidewatch ./charts/tidewatch -n tidewatch-system \
   --set serviceMonitor.enabled=true --set metrics.certManager.enabled=true
 
-# or bring your own cert: mount it with extraArgs/extra volumes and give Prometheus its CA
+# or bring your own cert: a Secret with tls.crt and tls.key, plus the CA that signed it for Prometheus
 helm upgrade --install tidewatch ./charts/tidewatch -n tidewatch-system \
-  --set serviceMonitor.enabled=true --set serviceMonitor.tlsCA.secretName=metrics-ca
+  --set serviceMonitor.enabled=true --set metrics.existingCertSecret=metrics-cert \
+  --set serviceMonitor.tlsCA.secretName=metrics-ca --set serviceMonitor.serverName=<name in your cert>
 ```
 
 With `metrics.certManager.enabled`, the certificate covers `<release>-metrics-service.<ns>.svc` (and `.svc.cluster.local`); the Prometheus Operator reads the CA from the Secret in the release namespace.

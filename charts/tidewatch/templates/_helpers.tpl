@@ -49,10 +49,15 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 
 {{/* Name of the Secret that holds the metrics serving certificate (cert-manager mode). */}}
 {{- define "tidewatch.metricsCertSecret" -}}
-{{- default (printf "%s-metrics-cert" (include "tidewatch.fullname" .)) .Values.metrics.certManager.secretName -}}
+{{- if .Values.metrics.existingCertSecret -}}{{ .Values.metrics.existingCertSecret }}{{- else -}}{{ default (printf "%s-metrics-cert" (include "tidewatch.fullname" .)) .Values.metrics.certManager.secretName }}{{- end -}}
 {{- end }}
 
 {{/* Verification is on when cert-manager issues the cert or a CA is provided. */}}
 {{- define "tidewatch.metricsVerified" -}}
 {{- if or .Values.metrics.certManager.enabled .Values.serviceMonitor.tlsCA.secretName .Values.serviceMonitor.tlsCA.configMapName -}}true{{- end -}}
+{{- end }}
+
+{{/* The manager serves a mounted certificate (cert-manager or existing Secret). */}}
+{{- define "tidewatch.metricsCertMounted" -}}
+{{- if or .Values.metrics.certManager.enabled .Values.metrics.existingCertSecret -}}true{{- end -}}
 {{- end }}

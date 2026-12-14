@@ -63,6 +63,10 @@ metrics:
   # Verified TLS for the metrics endpoint. When enabled, cert-manager (must be installed) issues the
   # serving certificate into a Secret that the manager mounts (--metrics-cert-path), and the ServiceMonitor
   # verifies it (serverName and CA are filled in automatically). Needs metrics.secure=true.
+  # Bring your own certificate: name of an existing Secret (tls.crt, tls.key) in the release namespace.
+  # Mounted and passed as --metrics-cert-path. Pair it with serviceMonitor.tlsCA so Prometheus verifies it.
+  # Mutually exclusive with certManager.enabled.
+  existingCertSecret: ""
   certManager:
     enabled: false
     # Existing Issuer or ClusterIssuer to sign the certificate, e.g. {name: my-issuer, kind: ClusterIssuer}.
@@ -79,13 +83,13 @@ serviceMonitor:
   labels: {}
   # Default scrape works out of the box: the manager's self-signed serving cert is not verifiable, so
   # Prometheus skips verification and still sends its bearer token. To verify instead, either set
-  # metrics.certManager.enabled=true, or provide the CA of your own metrics cert via tlsCA below.
+  # metrics.certManager.enabled=true, or provide your own cert with metrics.existingCertSecret and its CA via tlsCA below.
   # Ignored (verification stays on) whenever a CA is configured.
   insecureSkipVerify: true
   # TLS server name to verify; defaults to <metrics-service>.<namespace>.svc when a CA is configured.
   serverName: ""
   # CA bundle Prometheus trusts for the metrics cert. Set at most one of secretName or configMapName; both
-  # must live in the ServiceMonitor's (release) namespace. Not needed with metrics.certManager.enabled.
+  # must live in the ServiceMonitor's (release) namespace. Not needed with metrics.certManager.enabled. Requires metrics.existingCertSecret (or certManager).
   tlsCA:
     secretName: ""
     configMapName: ""
