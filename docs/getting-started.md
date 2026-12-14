@@ -4,7 +4,7 @@ This guide takes you from an empty cluster to a policy that scales a Deployment,
 
 ## Prerequisites
 
-- A Kubernetes cluster with the `autoscaling/v1` Scale subresource available for the workloads you want to manage (Deployments work out of the box).
+- Kubernetes 1.30 or later, with the `autoscaling/v1` Scale subresource available for the workloads you want to manage (Deployments work out of the box).
 - [Helm](https://helm.sh) 3 and `kubectl`.
 - A Prometheus the operator can reach over HTTP, holding a **load metric** for each workload, most commonly a request rate such as `http_requests_total`. Tidewatch forecasts whatever your query returns, so any single series per workload works (requests per second, queue depth, active sessions). More history gives better forecasts: the default forecasting window is 7 days (`forecasting.history: 168h`).
 - No HorizontalPodAutoscaler on the same workloads. Tidewatch detects an HPA that targets a workload and refuses to scale it (see [Troubleshooting](troubleshooting.md)).

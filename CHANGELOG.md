@@ -23,7 +23,7 @@ All notable changes to Tidewatch are documented here. The format follows
 
 ### Security
 
-- Approver identity is verified: a `ValidatingAdmissionPolicy` (Helm value `approvals.enforceIdentity`, default true, and `config/admission`; Kubernetes 1.30+) rejects a `tidewatch.dev/approve` annotation that does not end with `@<caller's Kubernetes username>`. `kubectl tidewatch approve|reject` now uses the caller's username from a `SelfSubjectReview` instead of `$USER`. The engine ignores approver names over 253 bytes and strips control characters.
+- Approver identity is verified: a `ValidatingAdmissionPolicy` (Helm values `approvals.enforceIdentity`, default true, and `approvals.forceRender`; also `config/admission`) rejects a `tidewatch.dev/approve` or `tidewatch.dev/reject` annotation unless the text after its first `@` is the caller's Kubernetes username. The minimum supported Kubernetes version is now 1.30. `kubectl tidewatch approve|reject` now uses the caller's username from a `SelfSubjectReview` instead of `$USER`. The engine ignores approver names over 253 bytes and strips control and format characters.
 - The Slack webhook URL is trimmed and validated (https, host present) at startup, and is no longer written to logs when building the request fails.
 - Go toolchain pinned to go1.26.12 (go.mod `toolchain` line) so release binaries get the patched standard library; golang.org/x/net, google.golang.org/grpc, OpenTelemetry and prometheus/prometheus bumped to fixed versions.
 

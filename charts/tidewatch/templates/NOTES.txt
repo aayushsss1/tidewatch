@@ -28,3 +28,14 @@ The LLM agent is disabled (agent.provider=none). To enable it, create the Secret
 
   kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.llm.existingSecret }} --from-literal={{ .Values.llm.key }}=<api-key>
 {{- end }}
+
+{{- if not .Values.approvals.enforceIdentity }}
+
+Approver identity is NOT verified (approvals.enforceIdentity=false): anyone who can patch TideWorkloads can approve or reject under any name.
+{{- else if or .Values.approvals.forceRender (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+
+Approver identity is verified by the ValidatingAdmissionPolicy {{ include "tidewatch.fullname" . }}-approver-identity.
+{{- else }}
+
+WARNING: the approver-identity ValidatingAdmissionPolicy was NOT rendered because the cluster API was not detected, so approvals are not verified. Set --set approvals.forceRender=true (needed for `helm template` / GitOps rendering) on a Kubernetes 1.30+ cluster.
+{{- end }}

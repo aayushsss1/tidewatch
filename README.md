@@ -43,7 +43,7 @@ See [Concepts](docs/concepts.md) for the details.
 
 ## Quickstart
 
-Prerequisites: a cluster, [Helm](https://helm.sh), `kubectl`, and a Prometheus with a load metric for your workloads.
+Prerequisites: Kubernetes 1.30 or later, [Helm](https://helm.sh), `kubectl`, and a Prometheus with a load metric for your workloads.
 
 ```sh
 # Until v0.1.0 is released, install from this repository (build and push the image yourself).

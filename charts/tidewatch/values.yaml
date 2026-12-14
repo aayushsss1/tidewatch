@@ -32,8 +32,10 @@ operator:
   slackWebhookSecret: ""
 
 approvals:
-  # Render a ValidatingAdmissionPolicy that only lets a user set the tidewatch.dev/approve annotation to "<incident>@<their own Kubernetes username>", so the recorded approver is authenticated. Needs Kubernetes 1.30+ (silently skipped when the API is absent).
+  # Render a ValidatingAdmissionPolicy that only lets a user set tidewatch.dev/approve or tidewatch.dev/reject to "<incident>@<their own Kubernetes username>", so the recorded approver is authenticated. Needs Kubernetes 1.30+.
   enforceIdentity: true
+  # Render the policy even when the cluster does not report the ValidatingAdmissionPolicy API (it does not during `helm template` or GitOps rendering without --api-versions).
+  forceRender: false
 
 agent:
   # --llm-provider: "none", "anthropic" or "openai" (any OpenAI-compatible server; see llm.baseURL). The agent is disabled with "none".

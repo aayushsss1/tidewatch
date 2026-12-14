@@ -54,13 +54,13 @@ func (e *Engine) syncOverrides(list *v1.TideWorkloadList) {
 	}
 }
 
-// splitApproval parses an annotation value "<incidentID>@<who>". Control
-// characters are removed from who. ok is false when who exceeds
+// splitApproval parses an annotation value "<incidentID>@<who>". Control and format
+// characters (Cc, Cf) are removed from who. ok is false when who exceeds
 // maxApproverLen, which callers treat like any other malformed annotation.
 func splitApproval(v string) (incident, who string, ok bool) {
 	incident, who, _ = strings.Cut(strings.TrimSpace(v), "@")
 	who = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r

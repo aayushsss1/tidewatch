@@ -61,6 +61,8 @@ jobs:
         run: |
           diff -ru config/crd/bases charts/tidewatch/crds || { echo "Run 'make helm-sync' and commit."; exit 1; }
           diff -u config/rbac/role.yaml charts/tidewatch/files/role.yaml || { echo "Run 'make helm-sync' and commit."; exit 1; }
+          python3 hack/sync-approver-policy.py "$RUNNER_TEMP/approver-identity-policy.yaml"
+          diff -u "$RUNNER_TEMP/approver-identity-policy.yaml" charts/tidewatch/templates/approver-identity-policy.yaml || { echo "Run 'make helm-sync' and commit."; exit 1; }
 
       - name: Install kubeconform
         run: |

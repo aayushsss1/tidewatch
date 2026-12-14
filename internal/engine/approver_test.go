@@ -14,6 +14,7 @@ func TestSplitApproval(t *testing.T) {
 		{"no approver", "inc-1", inc1, defaultApprover, true},
 		{"empty approver", inc1 + "@", inc1, defaultApprover, true},
 		{"control chars stripped", inc1 + "@al\x1b[31mice\n\x00", inc1, "al[31mice", true},
+		{"format chars stripped", "inc-1@al\u202eic\u200be", inc1, "alice", true},
 		{"only control chars", inc1 + "@\n\t", inc1, defaultApprover, true},
 		{"at the cap", "i@" + strings.Repeat("a", maxApproverLen), "i", strings.Repeat("a", maxApproverLen), true},
 		{"over the cap", "i@" + strings.Repeat("a", maxApproverLen+1), "i", "", false},

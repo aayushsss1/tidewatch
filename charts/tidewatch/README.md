@@ -44,7 +44,8 @@ helm upgrade tidewatch ./charts/tidewatch -n tidewatch-system --set agent.provid
 | `operator.dryRun` | `false` | `--dry-run`: never write the scale subresource. |
 | `operator.defaultTimeToReady` | `60s` | `--default-time-to-ready`. |
 | `operator.slackWebhookSecret` | `""` | `--slack-webhook-secret`: Secret with key `webhookUrl`. When set, the chart also renders a Role that can `get` only that one Secret; when empty, the operator has no Secret access. |
-| `approvals.enforceIdentity` | `true` | Render a `ValidatingAdmissionPolicy` and binding so `tidewatch.dev/approve` must end with `@<caller's Kubernetes username>`. Needs Kubernetes 1.30+; skipped when the cluster does not serve `admissionregistration.k8s.io/v1` `ValidatingAdmissionPolicy`. |
+| `approvals.enforceIdentity` | `true` | Render a `ValidatingAdmissionPolicy` and binding so `tidewatch.dev/approve` and `tidewatch.dev/reject` must be `<incident>@<caller's Kubernetes username>`. Rendered only when the cluster serves `admissionregistration.k8s.io/v1` `ValidatingAdmissionPolicy` (or `approvals.forceRender`). |
+| `approvals.forceRender` | `false` | Render the policy without detecting the API; needed for `helm template` and GitOps rendering without `--api-versions`. |
 | `agent.provider` | `none` | `--llm-provider`: `none`, `anthropic` or `openai` (any OpenAI-compatible server with tool calling; set `llm.baseURL` for a non-default server). |
 | `agent.model` | `claude-sonnet-5-5` | `--llm-model`. |
 | `agent.workers` | `4` | `--agent-workers`. |

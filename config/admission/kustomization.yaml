@@ -1,5 +1,5 @@
-# Needs Kubernetes 1.30+ (ValidatingAdmissionPolicy GA). Not part of
-# config/default's base on older clusters: remove "../admission" there.
+# Needs Kubernetes 1.30+ (ValidatingAdmissionPolicy GA), the supported minimum.
+# The chart's copy is generated from these files: run `make helm-sync`.
 resources:
 - approver-identity-policy.yaml
 - approver-identity-binding.yaml

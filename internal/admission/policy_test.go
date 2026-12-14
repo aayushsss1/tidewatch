@@ -26,6 +26,9 @@ import (
 const (
 	ns    = "default"
 	plain = "w-plain"
+
+	incBob   = "inc@bob"
+	incAlice = "inc@alice"
 )
 
 func assetsDir(t *testing.T) string {
@@ -148,20 +151,27 @@ func TestApproverIdentityPolicy(t *testing.T) {
 	}
 
 	// CREATE.
-	mustForbid("create with someone else's name", alice.Create(ctx, workload("w-forged", map[string]string{v1.AnnoApprove: "inc@bob"})))
+	mustForbid("create with someone else's name", alice.Create(ctx, workload("w-forged", map[string]string{v1.AnnoApprove: incBob})))
 	mustForbid("create without @", alice.Create(ctx, workload("w-nosep", map[string]string{v1.AnnoApprove: "inc"})))
 	mustForbid("create with empty approver", alice.Create(ctx, workload("w-empty", map[string]string{v1.AnnoApprove: "inc@"})))
+	mustForbid("create with extra @ (inc@bob@alice)", alice.Create(ctx, workload("w-multi", map[string]string{v1.AnnoApprove: "inc@bob@alice"})))
+	mustForbid("create with spoofed suffix", alice.Create(ctx, workload("w-spoof", map[string]string{v1.AnnoApprove: "inc@alice (lead) @mallory"})))
+	mustForbid("create with empty incident", alice.Create(ctx, workload("w-noinc", map[string]string{v1.AnnoApprove: "@alice"})))
+	mustForbid("create reject as someone else", alice.Create(ctx, workload("w-rej", map[string]string{v1.AnnoReject: incBob})))
+	mustForbid("create reject with extra @", alice.Create(ctx, workload("w-rej2", map[string]string{v1.AnnoReject: "inc@bob@alice"})))
+	mustAllow("create reject as self", alice.Create(ctx, workload("w-rejown", map[string]string{v1.AnnoReject: incAlice})))
+	mustAllow("create email username", as(t, cfg, s, "carol@example.com").Create(ctx, workload("w-email", map[string]string{v1.AnnoApprove: "inc@carol@example.com"})))
 	mustAllow("create without annotation", alice.Create(ctx, workload(plain, nil)))
-	mustAllow("create with own name", alice.Create(ctx, workload("w-own", map[string]string{v1.AnnoApprove: "inc@alice"})))
+	mustAllow("create with own name", alice.Create(ctx, workload("w-own", map[string]string{v1.AnnoApprove: incAlice})))
 
 	// UPDATE: adding or changing the annotation.
 	w := &v1.TideWorkload{}
 	if err := alice.Get(ctx, client.ObjectKey{Namespace: ns, Name: plain}, w); err != nil {
 		t.Fatal(err)
 	}
-	w.Annotations = map[string]string{v1.AnnoApprove: "inc@bob"}
+	w.Annotations = map[string]string{v1.AnnoApprove: incBob}
 	mustForbid("update adds forged approval", alice.Update(ctx, w))
-	w.Annotations = map[string]string{v1.AnnoApprove: "inc@alice"}
+	w.Annotations = map[string]string{v1.AnnoApprove: incAlice}
 	mustAllow("update adds own approval", alice.Update(ctx, w))
 
 	// UPDATE by another user that leaves the annotation unchanged (the operator's other writes).
