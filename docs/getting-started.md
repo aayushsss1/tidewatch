@@ -44,7 +44,7 @@ apiVersion: tidewatch.dev/v1alpha1
 kind: TidePolicy
 metadata:
   name: web
-  namespace: default          # the policy's own namespace, used when selector.namespaces is empty
+  namespace: default          # the policy's own namespace: it selects workloads only here unless the operator allows cross-namespace policies
 spec:
   mode: Shadow
   prometheus:

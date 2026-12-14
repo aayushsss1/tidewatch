@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -36,6 +37,10 @@ type Resolver struct {
 	// ScaleSupport is the scale-subresource discovery check. Nil means every
 	// kind is assumed to support scale.
 	ScaleSupport ScaleSupport
+	// AllowCrossNamespace lets a policy select workloads outside its own
+	// namespace. When false, namespaces other than the policy's own are dropped
+	// and reported in Resolution.Dropped.
+	AllowCrossNamespace bool
 }
 
 // Resolution is the outcome of ResolveAll. Issues holds, per policy, messages
@@ -44,6 +49,12 @@ type Resolver struct {
 type Resolution struct {
 	Targets map[v1.PolicyRef][]Target
 	Issues  map[v1.PolicyRef][]string
+	// Dropped lists, per policy, the sorted namespaces its selectors named
+	// that were ignored because cross-namespace selection is disabled.
+	Dropped map[v1.PolicyRef][]string
+	// SelectorScoped marks policies with a namespaceSelector that was reduced to
+	// the policy's own namespace. Matched namespace names are never reported.
+	SelectorScoped map[v1.PolicyRef]bool
 }
 
 // skippable reports whether a list error means "this kind/namespace is
@@ -84,6 +95,8 @@ type targetKey struct{ apiVersion, kind, namespace, name string }
 // ResolveAll resolves every policy at once so multi-policy conflicts are visible.
 func (r *Resolver) ResolveAll(ctx context.Context, policies []v1.TidePolicy) (Resolution, error) {
 	issues := map[v1.PolicyRef][]string{}
+	dropped := map[v1.PolicyRef][]string{}
+	selScoped := map[v1.PolicyRef]bool{}
 	out := make(map[v1.PolicyRef][]Target, len(policies))
 	owners := map[targetKey][]v1.PolicyRef{}
 
@@ -99,6 +112,18 @@ func (r *Resolver) ResolveAll(ctx context.Context, policies []v1.TidePolicy) (Re
 		}
 		if namespaces == nil { // invalid namespaceSelector: policy gets no targets
 			continue
+		}
+		if !r.AllowCrossNamespace {
+			// namespaces() already evaluated only the policy's own namespace for the
+			// selector; foreign names the tenant wrote explicitly are echoed back.
+			var foreign []string
+			namespaces, foreign = splitOwn(namespaces, p.Namespace)
+			if len(foreign) > 0 {
+				dropped[ref] = foreign
+			}
+			if p.Spec.Selector.NamespaceSelector != nil {
+				selScoped[ref] = true
+			}
 		}
 		sel, err := metav1.LabelSelectorAsSelector(&p.Spec.Selector.LabelSelector)
 		if err != nil {
@@ -170,7 +195,20 @@ func (r *Resolver) ResolveAll(ctx context.Context, policies []v1.TidePolicy) (Re
 		}
 		out[ref] = ts
 	}
-	return Resolution{Targets: out, Issues: issues}, nil
+	return Resolution{Targets: out, Issues: issues, Dropped: dropped, SelectorScoped: selScoped}, nil
+}
+
+// splitOwn partitions namespaces into the policy's own namespace (kept, if
+// present) and every other one.
+func splitOwn(namespaces []string, own string) (kept, foreign []string) {
+	for _, ns := range namespaces {
+		if ns == own {
+			kept = append(kept, ns)
+		} else {
+			foreign = append(foreign, ns)
+		}
+	}
+	return kept, foreign
 }
 
 // namespaces returns the union of listed and selected namespaces, or the
@@ -192,7 +230,19 @@ func (r *Resolver) namespaces(ctx context.Context, p *v1.TidePolicy) ([]string, 
 			return nil, []string{fmt.Sprintf("invalid namespaceSelector: %v", err)}, nil
 		}
 		var nsList corev1.NamespaceList
-		if err := r.Client.List(ctx, &nsList, client.MatchingLabelsSelector{Selector: sel}); err != nil {
+		if !r.AllowCrossNamespace {
+			// Only the policy's own namespace can be selected, so look only at it:
+			// listing every namespace would let a tenant probe namespace labels.
+			var own corev1.Namespace
+			if err := r.Client.Get(ctx, client.ObjectKey{Name: p.Namespace}, &own); err != nil {
+				if !skippable(err) {
+					return nil, nil, fmt.Errorf("get namespace %s: %w", p.Namespace, err)
+				}
+				issues = append(issues, "namespaceSelector not evaluated")
+			} else if sel.Matches(labels.Set(own.Labels)) {
+				nsList.Items = append(nsList.Items, own)
+			}
+		} else if err := r.Client.List(ctx, &nsList, client.MatchingLabelsSelector{Selector: sel}); err != nil {
 			if !skippable(err) {
 				return nil, nil, fmt.Errorf("list namespaces: %w", err)
 			}

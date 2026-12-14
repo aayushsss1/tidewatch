@@ -59,6 +59,8 @@ type RunnerOptions struct {
 	// PromFactory builds the Prometheus client the agent's query_metrics tool uses;
 	// nil means prom.New. The simulator injects a simulated one.
 	PromFactory PromFactory
+	// AllowedPrometheusURLs restricts the policy URLs query_metrics may contact; nil allows any.
+	AllowedPrometheusURLs *prom.Allowlist
 	// Observer receives every investigation's model turns; nil disables it.
 	Observer func(incidentID string) func(llm.Turn)
 	// Ablations removes inputs from the agent for the simulator's ablation study. The zero
@@ -137,10 +139,13 @@ func NewRunner(
 		Episodes: episodes.Finder(&episodes.Reader{R: r}, run.finderQuery),
 		Notifier: run.notifier, Budget: NewBudget(o.TokenBudgetPerHour, o.Clock),
 		Breaker: NewBreaker(breakerTrips, breakerOpen, o.Clock), Clock: o.Clock,
-		Correlator: corr, PromFactory: o.PromFactory, Observer: o.Observer, Ablations: o.Ablations,
+		Correlator: corr, PromFactory: o.PromFactory, AllowedPrometheusURLs: o.AllowedPrometheusURLs, Observer: o.Observer, Ablations: o.Ablations,
 	}
 	if run.inv.PromFactory == nil {
-		run.inv.PromFactory = prom.New
+		allow := o.AllowedPrometheusURLs
+		run.inv.PromFactory = func(url string, timeout time.Duration) (prom.Querier, error) {
+			return prom.NewWithAllowlist(url, timeout, allow)
+		}
 	}
 	return run
 }

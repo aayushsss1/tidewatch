@@ -12,6 +12,17 @@ https://github.com/aayushsss1/tidewatch/blob/main/config/samples/demo-policy.yam
 
   kubectl apply -f tidepolicy.yaml
   kubectl get tidepolicies,tideworkloads -A
+{{- if not .Values.operator.allowedPrometheusURLs }}
+
+WARNING: operator.allowedPrometheusURLs is empty, so any TidePolicy can make the operator send requests to any URL
+it can reach (including internal services and cloud metadata). Set it to the Prometheus URLs you trust, and restrict
+the operator pod's egress with a NetworkPolicy.
+{{- end }}
+{{- if not .Values.operator.allowCrossNamespacePolicies }}
+
+A TidePolicy selects workloads only in its own namespace. To let policies span namespaces, set
+operator.allowCrossNamespacePolicies=true (and restrict who may create TidePolicies).
+{{- end }}
 {{- if .Values.metrics.enabled }}
 
 Metrics: Service {{ include "tidewatch.fullname" . }}-metrics-service, port {{ .Values.metrics.port }} ({{ ternary "HTTPS with bearer token auth" "plain HTTP" .Values.metrics.secure }}), path /metrics.

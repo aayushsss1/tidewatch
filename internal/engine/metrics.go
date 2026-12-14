@@ -70,6 +70,11 @@ var (
 		Help: "Manual-mode proposals awaiting approval, per workload (sum by namespace for a namespace total).",
 	}, wlLabels)
 
+	phase1SkippedTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "tidewatch_phase1_skipped_total",
+		Help: "Workloads skipped in a tick because their policy's Prometheus data was still pending when the step deadline passed.",
+	}, wlLabels)
+
 	registerOnce sync.Once
 )
 
@@ -78,7 +83,7 @@ func registerMetrics() {
 		ctrlmetrics.Registry.MustRegister(
 			forecastGauge, forecastErrorGauge, capacityRatioGauge,
 			desiredReplicasGauge, decisionsTotal, blockedDecisionsTotal, stepDuration, baselineOnlyGauge, outcomeTotal,
-			observedLoadGauge, overrideActiveGauge, overrideReplicasGauge, overrideExpiryGauge, pendingApprovalsGauge,
+			observedLoadGauge, overrideActiveGauge, overrideReplicasGauge, overrideExpiryGauge, pendingApprovalsGauge, phase1SkippedTotal,
 		)
 	})
 }
@@ -99,6 +104,7 @@ func forgetMetrics(namespace, workload string) {
 	overrideReplicasGauge.DeletePartialMatch(m)
 	overrideExpiryGauge.DeletePartialMatch(m)
 	pendingApprovalsGauge.DeletePartialMatch(m)
+	phase1SkippedTotal.DeletePartialMatch(m)
 }
 
 // recordOverrideMetrics publishes the override state of one workload.

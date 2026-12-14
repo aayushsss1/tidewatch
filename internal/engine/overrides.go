@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -44,14 +45,27 @@ func (e *Engine) syncOverrides(list *v1.TideWorkloadList) {
 		if len(pend) == 0 {
 			continue
 		}
-		st := e.stateFor(tw)
+		// Queued on the engine, not on the workload's state: a pass for the same
+		// workload may be running in the background and owns that state. prepare
+		// takes the queue at the start of the workload's next evaluation.
+		e.mu.Lock()
 		for _, p := range pend {
-			st.events = append(st.events, v1.Decision{
+			e.expired[tw.UID] = append(e.expired[tw.UID], v1.Decision{
 				Time: metav1.NewTime(now), Source: v1.SourceAgent, IncidentID: p.IncidentID,
-				Desired: p.Override.MinReplicas, Final: st.replicas, Verdict: v1.VerdictExpired,
+				Desired: p.Override.MinReplicas, Final: tw.Status.CurrentReplicas, Verdict: v1.VerdictExpired,
 			})
 		}
+		e.mu.Unlock()
 	}
+}
+
+// takeExpired returns and clears the expiry decisions queued for a workload.
+func (e *Engine) takeExpired(uid types.UID) []v1.Decision {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	d := e.expired[uid]
+	delete(e.expired, uid)
+	return d
 }
 
 // splitApproval parses an annotation value "<incidentID>@<who>". Control and format

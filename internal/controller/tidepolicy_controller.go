@@ -25,12 +25,14 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -41,6 +43,7 @@ import (
 
 	v1 "github.com/aayushsss1/tidewatch/api/v1alpha1"
 	"github.com/aayushsss1/tidewatch/internal/workload"
+	"github.com/aayushsss1/tidewatch/pkg/prom"
 )
 
 const (
@@ -59,6 +62,13 @@ type TidePolicyReconciler struct {
 	Scheme *runtime.Scheme
 	// ScaleSupport is passed to the resolver; nil treats every kind as scalable.
 	ScaleSupport workload.ScaleSupport
+	// AllowCrossNamespace is the --allow-cross-namespace-policies flag. When false a
+	// policy selects only workloads in its own namespace.
+	AllowCrossNamespace bool
+	// AllowedPrometheusURLs is the --allowed-prometheus-urls list; nil allows any URL.
+	AllowedPrometheusURLs *prom.Allowlist
+	// Recorder emits Warning events; nil disables them.
+	Recorder record.EventRecorder
 }
 
 // +kubebuilder:rbac:groups=tidewatch.dev,resources=tidepolicies,verbs=get;list;watch;create;update;patch;delete
@@ -144,7 +154,7 @@ func (r *TidePolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	// selectedWorkloads counts conflicted targets too: they are selected, just in conflict.
-	if err := r.updatePolicyStatus(ctx, &policy, int32(len(targets)), conflicts, res.Issues[ref]); err != nil {
+	if err := r.updatePolicyStatus(ctx, &policy, int32(len(targets)), conflicts, res.Issues[ref], res.Dropped[ref], res.SelectorScoped[ref]); err != nil {
 		return ctrl.Result{}, err
 	}
 	if requeue {
@@ -165,7 +175,7 @@ func (r *TidePolicyReconciler) resolve(ctx context.Context) (workload.Resolution
 			live = append(live, p)
 		}
 	}
-	return (&workload.Resolver{Client: r.Client, ScaleSupport: r.ScaleSupport}).ResolveAll(ctx, live)
+	return (&workload.Resolver{Client: r.Client, ScaleSupport: r.ScaleSupport, AllowCrossNamespace: r.AllowCrossNamespace}).ResolveAll(ctx, live)
 }
 
 // releaseOrDelete removes a TideWorkload that policy ref no longer selects. If
@@ -283,22 +293,41 @@ func (r *TidePolicyReconciler) ensureTideWorkload(
 }
 
 func (r *TidePolicyReconciler) updatePolicyStatus(
-	ctx context.Context, policy *v1.TidePolicy, selected int32, conflicts, issues []string,
+	ctx context.Context, policy *v1.TidePolicy, selected int32, conflicts, issues, dropped []string, selectorScoped bool,
 ) error {
 	ready := metav1.Condition{Type: v1.CondReady, Status: metav1.ConditionTrue, Reason: "resolved"}
 	if len(issues) > 0 {
 		ready.Reason, ready.Message = "resolved_with_issues", strings.Join(issues, "; ")
 	}
+	if err := r.AllowedPrometheusURLs.Check(policy.Spec.Prometheus.URL); err != nil {
+		ready.Status, ready.Reason = metav1.ConditionFalse, v1.ReasonPrometheusURLNotAllowed
+		ready.Message = "spec.prometheus.url is not allowed by the operator's --allowed-prometheus-urls"
+	}
+	var scope *metav1.Condition
+	if len(dropped) > 0 || selectorScoped {
+		scope = &metav1.Condition{
+			Type: v1.CondNamespaceScope, Status: metav1.ConditionFalse, Reason: v1.ReasonCrossNamespaceDisabled,
+			Message: droppedMessage(dropped, selectorScoped),
+		}
+	}
+	scopeChanged := false
 	conflict := metav1.Condition{Type: v1.CondConflict, Status: metav1.ConditionFalse, Reason: "none"}
 	if len(conflicts) > 0 {
 		conflict.Status, conflict.Reason, conflict.Message = metav1.ConditionTrue, "conflict", strings.Join(conflicts, "; ")
 	}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		fresh := &v1.TidePolicy{}
 		if err := r.Get(ctx, client.ObjectKeyFromObject(policy), fresh); err != nil {
 			return client.IgnoreNotFound(err)
 		}
 		orig := fresh.Status.DeepCopy()
+		if scope != nil {
+			old := meta.FindStatusCondition(fresh.Status.Conditions, v1.CondNamespaceScope)
+			scopeChanged = old == nil || old.Message != scope.Message
+			meta.SetStatusCondition(&fresh.Status.Conditions, *scope)
+		} else {
+			meta.RemoveStatusCondition(&fresh.Status.Conditions, v1.CondNamespaceScope)
+		}
 		fresh.Status.ObservedGeneration = fresh.Generation
 		fresh.Status.SelectedWorkloads = selected
 		meta.SetStatusCondition(&fresh.Status.Conditions, ready)
@@ -308,6 +337,31 @@ func (r *TidePolicyReconciler) updatePolicyStatus(
 		}
 		return r.Status().Update(ctx, fresh)
 	})
+	if err == nil && scope != nil && scopeChanged && r.Recorder != nil {
+		r.Recorder.Event(policy, corev1.EventTypeWarning, v1.ReasonCrossNamespaceDisabled, scope.Message)
+	}
+	return err
+}
+
+// maxDroppedNames caps how many namespace names a condition message lists.
+const maxDroppedNames = 5
+
+func droppedMessage(dropped []string, selectorScoped bool) string {
+	msg := "Selection outside the policy's own namespace is ignored (cross-namespace policies are disabled; " +
+		"the operator needs --allow-cross-namespace-policies)"
+	var parts []string
+	if len(dropped) > 0 {
+		shown, more := dropped, ""
+		if len(shown) > maxDroppedNames {
+			more = fmt.Sprintf(" and %d more", len(shown)-maxDroppedNames)
+			shown = shown[:maxDroppedNames]
+		}
+		parts = append(parts, "ignored namespaces: "+strings.Join(shown, ", ")+more)
+	}
+	if selectorScoped {
+		parts = append(parts, "namespaceSelector applies to the policy's own namespace only")
+	}
+	return msg + ": " + strings.Join(parts, "; ")
 }
 
 // allPolicies enqueues every TidePolicy; workload changes can affect any selector.

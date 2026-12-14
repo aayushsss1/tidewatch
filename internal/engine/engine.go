@@ -2,14 +2,13 @@
 package engine
 
 import (
-	"cmp"
 	"context"
-	"maps"
+	"errors"
 	"math"
-	"slices"
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,6 +35,22 @@ const (
 	reasonNotSelected        = "not_selected"
 	seasonalNaiveName        = "seasonal-naive"
 	defaultPromTimeout       = 10 * time.Second
+	// maxPromTimeout caps a policy's per-request Prometheus timeout whatever the
+	// CRD said (older objects, other API clients). It matches the CRD's CEL rule.
+	maxPromTimeout = 30 * time.Second
+	// defaultPhase1Deadline bounds how long one Step waits for Prometheus data.
+	defaultPhase1Deadline = 30 * time.Second
+	// defaultStepWait is how long a tick waits for policies before moving on.
+	defaultStepWait = 2 * time.Second
+	// phase2Deadline bounds one policy's enforcement and status writes.
+	phase2Deadline = 60 * time.Second
+	// promLogEvery rate-limits the error log of Prometheus failures per policy.
+	promLogEvery        = time.Minute
+	reasonURLNotAllowed = v1.ReasonPrometheusURLNotAllowed
+	// msgPrometheusFailed is the only Prometheus failure text that reaches status:
+	// client errors can carry upstream response bodies, so they go to the log.
+	msgPrometheusFailed = "Prometheus query failed; see operator logs"
+	msgURLNotAllowed    = "spec.prometheus.url is not allowed by the operator's --allowed-prometheus-urls"
 )
 
 // Options configures an Engine. Zero values select the documented defaults.
@@ -50,6 +65,20 @@ type Options struct {
 	Overrides          *overrides.Store     // nil disables overrides: the engine behaves as in M1
 	APIReader          client.Reader        // uncached reader for ops-note ConfigMaps; nil skips them
 	Triggers           TriggerSink          // nil disables trigger detection entirely
+	// AllowCrossNamespace is --allow-cross-namespace-policies: when false a policy
+	// may act only on workloads in its own namespace.
+	AllowCrossNamespace bool
+	// AllowedPrometheusURLs restricts policy Prometheus URLs; nil allows any.
+	AllowedPrometheusURLs *prom.Allowlist
+	// Phase1Deadline bounds how long one policy's Prometheus reads may take in a
+	// tick before its remaining workloads are skipped. Default 30s; negative
+	// disables the deadline (the simulator, which runs on a fake clock).
+	Phase1Deadline time.Duration
+	// StepWait is how long Step waits for the policies it started before
+	// returning. A policy still running then continues in the background and is
+	// skipped by later ticks until it finishes, so a slow one cannot delay the
+	// others' next tick. Default 2s; negative waits for every policy.
+	StepWait time.Duration
 }
 
 type promEntry struct {
@@ -75,6 +104,14 @@ type Engine struct {
 	states map[types.UID]*wlState
 	proms  map[string]*promEntry
 	snaps  map[types.UID]Snapshot
+	// inflight holds, per policy, the TideWorkloads of a phase 1/2 pass still
+	// running, possibly past the Step that started it. A policy in this map is
+	// skipped by later ticks, and its workloads are not pruned.
+	inflight map[v1.PolicyRef]map[types.UID]struct{}
+	promLog  map[v1.PolicyRef]time.Time // last error log per policy
+	// expired queues expiry decisions per workload until its next evaluation.
+	expired map[types.UID][]v1.Decision
+	passes  sync.WaitGroup // background passes, joined when Start returns
 }
 
 // New builds an Engine, applying defaults to opts.
@@ -88,11 +125,20 @@ func New(c client.Client, opts Options) *Engine {
 	if opts.DefaultTimeToReady <= 0 {
 		opts.DefaultTimeToReady = 60 * time.Second
 	}
+	if opts.Phase1Deadline == 0 {
+		opts.Phase1Deadline = defaultPhase1Deadline
+	}
+	if opts.StepWait == 0 {
+		opts.StepWait = defaultStepWait
+	}
 	if opts.Clock == nil {
 		opts.Clock = clock.RealClock{}
 	}
 	if opts.PromFactory == nil {
-		opts.PromFactory = prom.New
+		allow := opts.AllowedPrometheusURLs
+		opts.PromFactory = func(url string, timeout time.Duration) (prom.Querier, error) {
+			return prom.NewWithAllowlist(url, timeout, allow)
+		}
 	}
 	if opts.Scale == nil {
 		opts.Scale = workload.NewScaleClient(c)
@@ -101,6 +147,8 @@ func New(c client.Client, opts Options) *Engine {
 	return &Engine{
 		c: c, scale: opts.Scale, opts: opts, clock: opts.Clock, ov: opts.Overrides,
 		states: map[types.UID]*wlState{}, proms: map[string]*promEntry{}, snaps: map[types.UID]Snapshot{},
+		inflight: map[v1.PolicyRef]map[types.UID]struct{}{}, promLog: map[v1.PolicyRef]time.Time{},
+		expired:  map[types.UID][]v1.Decision{},
 		debounce: signal.NewDebouncer(), notesCache: map[v1.PolicyRef]*notesEntry{},
 	}
 }
@@ -116,6 +164,7 @@ func (e *Engine) Start(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			t.Stop()
+			e.passes.Wait() // let in-flight passes finish their writes; ctx is cancelled, so they fail fast
 			return nil
 		case <-t.C():
 		}
@@ -140,34 +189,131 @@ func (e *Engine) Step(ctx context.Context) {
 	e.prune(&list)
 	e.syncOverrides(&list)
 
-	results := make([]*item, len(list.Items))
+	// Each policy gets its own group: phase 1 (reads) under a deadline, then phase 2
+	// (enforcement), all in the group's goroutine. Step waits for the groups only
+	// up to StepWait; a slow policy keeps running in the background and later ticks
+	// skip it until it is done, so it delays no other policy.
+	groups := map[v1.PolicyRef][]int{}
+	for i := range list.Items {
+		tw := &list.Items[i]
+		if !e.opts.AllowCrossNamespace && tw.Namespace != tw.Spec.PolicyRef.Namespace {
+			continue // forged or stale: a policy never acts outside its namespace, so make no calls for it
+		}
+		groups[tw.Spec.PolicyRef] = append(groups[tw.Spec.PolicyRef], i)
+	}
+	// Workers is shared: each policy gets an equal share of it, at least one.
+	share := max(1, e.opts.Workers/max(len(groups), 1))
+	var dones []<-chan struct{}
+	for ref, idxs := range groups {
+		if done := e.startGroup(ctx, &list, ref, idxs, share); done != nil {
+			dones = append(dones, done)
+		}
+	}
+	var timeout <-chan time.Time
+	if e.opts.StepWait > 0 {
+		t := time.NewTimer(e.opts.StepWait)
+		defer t.Stop()
+		timeout = t.C
+	}
+	for _, d := range dones {
+		select {
+		case <-d:
+		case <-timeout:
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// startGroup runs one policy's pass in the background and returns a channel
+// closed when it ends, or nil when the policy's previous pass is still running
+// (its workloads are then counted as skipped).
+func (e *Engine) startGroup(
+	ctx context.Context, list *v1.TideWorkloadList, ref v1.PolicyRef, idxs []int, share int,
+) <-chan struct{} {
+	uids := make(map[types.UID]struct{}, len(idxs))
+	for _, i := range idxs {
+		uids[list.Items[i].UID] = struct{}{}
+	}
+	e.mu.Lock()
+	if _, busy := e.inflight[ref]; busy {
+		e.mu.Unlock()
+		for _, i := range idxs {
+			phase1SkippedTotal.WithLabelValues(list.Items[i].Namespace, list.Items[i].Name).Inc()
+		}
+		logf.Log.WithName("engine").V(1).Info("Skipping policy whose previous pass is still running",
+			"policy", ref, "workloads", len(idxs))
+		return nil
+	}
+	e.inflight[ref] = uids
+	e.mu.Unlock()
+
+	done := make(chan struct{})
+	e.passes.Go(func() {
+		defer func() {
+			e.mu.Lock()
+			delete(e.inflight, ref)
+			e.mu.Unlock()
+			close(done)
+		}()
+		p1ctx, cancel := ctx, context.CancelFunc(func() {})
+		if e.opts.Phase1Deadline > 0 {
+			p1ctx, cancel = context.WithTimeout(ctx, e.opts.Phase1Deadline)
+		}
+		defer cancel()
+		results := e.phase1(p1ctx, list, idxs, share)
+		var items []*item
+		for _, it := range results {
+			if it != nil {
+				items = append(items, it)
+			}
+		}
+		// Enforcement gets its own bound so a hung API call cannot keep the policy in flight forever.
+		p2ctx, cancel2 := ctx, context.CancelFunc(func() {})
+		if e.opts.Phase1Deadline > 0 {
+			p2ctx, cancel2 = context.WithTimeout(ctx, phase2Deadline)
+		}
+		defer cancel2()
+		e.phase2(p2ctx, items, e.knownFor(list, ref, idxs))
+	})
+	return done
+}
+
+// phase1 prepares the workloads at idxs (all of one policy) with up to share
+// goroutines and returns their items in idxs order. Workloads not started when
+// ctx ends are skipped for this tick; they stay due and retry on the next one.
+func (e *Engine) phase1(ctx context.Context, list *v1.TideWorkloadList, idxs []int, share int) []*item {
+	results := make([]*item, len(idxs))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
-	for range min(e.opts.Workers, max(len(list.Items), 1)) {
+	for range min(share, len(idxs)) {
 		wg.Go(func() {
-			for i := range jobs {
-				results[i] = e.prepare(ctx, &list.Items[i])
+			for k := range jobs {
+				results[k] = e.prepare(ctx, &list.Items[idxs[k]])
 			}
 		})
 	}
-	for i := range list.Items {
-		jobs <- i
+	skipped := 0
+feed:
+	for k := range idxs {
+		select {
+		case jobs <- k:
+		case <-ctx.Done():
+			for _, j := range idxs[k:] {
+				phase1SkippedTotal.WithLabelValues(list.Items[j].Namespace, list.Items[j].Name).Inc()
+			}
+			skipped = len(idxs) - k
+			break feed
+		}
 	}
 	close(jobs)
 	wg.Wait()
-
-	byPolicy := map[v1.PolicyRef][]*item{}
-	for _, it := range results {
-		if it != nil {
-			byPolicy[it.policyRef()] = append(byPolicy[it.policyRef()], it)
-		}
+	if skipped > 0 {
+		logf.Log.WithName("engine").Info("Skipped workloads still waiting for Prometheus when the deadline passed",
+			"policy", list.Items[idxs[0]].Spec.PolicyRef, "skipped", skipped)
 	}
-	known := e.knownReplicas(&list)
-	for _, ref := range slices.SortedFunc(maps.Keys(byPolicy), func(a, b v1.PolicyRef) int {
-		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
-	}) {
-		e.phase2(ctx, byPolicy[ref], known[ref])
-	}
+	return results
 }
 
 // prune drops state and metrics of TideWorkloads that no longer exist.
@@ -176,6 +322,13 @@ func (e *Engine) prune(list *v1.TideWorkloadList) {
 	for i := range list.Items {
 		live[list.Items[i].UID] = struct{}{}
 	}
+	e.mu.Lock()
+	for _, uids := range e.inflight { // a running pass still owns these; prune them after it ends
+		for uid := range uids {
+			live[uid] = struct{}{}
+		}
+	}
+	e.mu.Unlock()
 	if e.ov != nil {
 		for _, uid := range e.ov.Known() {
 			if _, ok := live[uid]; !ok {
@@ -185,6 +338,20 @@ func (e *Engine) prune(list *v1.TideWorkloadList) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	for uid := range e.expired {
+		if _, ok := live[uid]; !ok {
+			delete(e.expired, uid)
+		}
+	}
+	policies := map[v1.PolicyRef]struct{}{}
+	for i := range list.Items {
+		policies[list.Items[i].Spec.PolicyRef] = struct{}{}
+	}
+	for ref := range e.promLog {
+		if _, ok := policies[ref]; !ok {
+			delete(e.promLog, ref)
+		}
+	}
 	for uid, st := range e.states {
 		if _, ok := live[uid]; ok {
 			continue
@@ -220,28 +387,35 @@ func (e *Engine) stateFor(tw *v1.TideWorkload) *wlState {
 	return st
 }
 
-// knownReplicas returns the last known replica count of every workload,
-// grouped by policy, so budgets account for workloads that are not due.
-func (e *Engine) knownReplicas(list *v1.TideWorkloadList) map[v1.PolicyRef]map[types.UID]int32 {
+// knownFor returns the last known replica count of the policy's workloads at
+// idxs, so budgets account for workloads that are not due. Only workloads the
+// policy controller created for this policy (its policy label) and that passed
+// the selection check count, so a forged TideWorkload cannot consume a budget.
+func (e *Engine) knownFor(list *v1.TideWorkloadList, ref v1.PolicyRef, idxs []int) map[types.UID]int32 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := map[v1.PolicyRef]map[types.UID]int32{}
-	for i := range list.Items {
+	out := map[types.UID]int32{}
+	label := ref.Namespace + "." + ref.Name
+	for _, i := range idxs {
 		tw := &list.Items[i]
-		if out[tw.Spec.PolicyRef] == nil {
-			out[tw.Spec.PolicyRef] = map[types.UID]int32{}
+		if tw.Labels[v1.LabelPolicy] != label {
+			continue
 		}
-		if st := e.states[tw.UID]; st != nil {
-			out[tw.Spec.PolicyRef][tw.UID] = st.replicas
+		if st := e.states[tw.UID]; st != nil && st.selected {
+			out[tw.UID] = st.replicas
 		}
 	}
 	return out
 }
 
 func (e *Engine) querier(url string, timeout time.Duration) (*promEntry, error) {
+	if err := e.opts.AllowedPrometheusURLs.Check(url); err != nil {
+		return nil, err
+	}
 	if timeout <= 0 {
 		timeout = defaultPromTimeout
 	}
+	timeout = min(timeout, maxPromTimeout)
 	key := url + "|" + timeout.String()
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -310,6 +484,7 @@ func (e *Engine) prepare(ctx context.Context, tw *v1.TideWorkload) *item {
 		e.publishLiveState(it)
 	}()
 	it.events, st.events = st.events, nil
+	it.events = append(it.events, e.takeExpired(tw.UID)...)
 	e.consumeAnnotations(ctx, it)
 	if e.ov != nil { // decisions recorded by the agent investigator, oldest first
 		it.events = append(it.events, e.ov.TakeDecisions(tw.UID)...)
@@ -318,7 +493,8 @@ func (e *Engine) prepare(ctx context.Context, tw *v1.TideWorkload) *item {
 
 	// The controller resyncs selectors only periodically: never act on a target
 	// that has since left the policy.
-	if !e.stillSelected(ctx, &pol, target) {
+	st.selected = e.stillSelected(ctx, &pol, target)
+	if !st.selected {
 		e.held(it, reasonNotSelected)
 		return it
 	}
@@ -334,16 +510,16 @@ func (e *Engine) prepare(ctx context.Context, tw *v1.TideWorkload) *item {
 	}
 	pe, err := e.querier(pol.Spec.Prometheus.URL, pol.Spec.Prometheus.Timeout.Duration)
 	if err != nil {
-		e.unavailable(it, reasonMetricsUnavailable, err.Error())
+		e.promUnavailable(it, log, err)
 		return it
 	}
 	if err := pe.q.Ready(ctx); err != nil {
-		e.unavailable(it, reasonMetricsUnavailable, err.Error())
+		e.promUnavailable(it, log, err)
 		return it
 	}
 	series, gaps, err := pe.col.Update(ctx, string(tw.UID), cfg.Query, history, step, it.now)
 	if err != nil {
-		e.unavailable(it, reasonMetricsUnavailable, err.Error())
+		e.promUnavailable(it, log, err)
 		return it
 	}
 	series, _ = series.FillGaps(2)
@@ -458,6 +634,35 @@ func (e *Engine) unavailable(it *item, reason, msg string) {
 		Desired: it.scale.Replicas, Final: it.scale.Replicas,
 		Verdict: v1.VerdictHeld, Reasons: []string{reason},
 	}
+}
+
+// promUnavailable records a Prometheus failure. The detailed error may quote
+// upstream response bodies, so it goes to the operator log; status gets a
+// fixed message (or the allowlist reason when the URL was refused).
+func (e *Engine) promUnavailable(it *item, log logr.Logger, err error) {
+	if errors.Is(err, prom.ErrURLNotAllowed) {
+		e.unavailable(it, reasonURLNotAllowed, msgURLNotAllowed)
+		return
+	}
+	e.logPromFailure(log, it.policyRef(), err)
+	e.unavailable(it, reasonMetricsUnavailable, msgPrometheusFailed)
+}
+
+// logPromFailure logs a Prometheus failure at error level at most once a minute
+// per policy; the rest go to debug level, so a failing URL cannot flood the log.
+func (e *Engine) logPromFailure(log logr.Logger, ref v1.PolicyRef, err error) {
+	now := e.clock.Now()
+	e.mu.Lock()
+	first := now.Sub(e.promLog[ref]) >= promLogEvery
+	if first {
+		e.promLog[ref] = now
+	}
+	e.mu.Unlock()
+	if first {
+		log.Error(err, "Prometheus unavailable (further failures of this policy are logged at debug level)")
+		return
+	}
+	log.V(1).Info("Prometheus unavailable", "error", err.Error())
 }
 
 // held records a held decision without touching the Forecasting condition.

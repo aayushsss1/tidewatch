@@ -94,7 +94,10 @@ type AgentSpec struct {
 type PrometheusSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	URL string `json:"url"`
+	// Timeout bounds each request to Prometheus. It may not exceed 30s, so one
+	// policy cannot hold the engine's workers for long.
 	// +kubebuilder:default="5s"
+	// +kubebuilder:validation:XValidation:rule="duration(self) <= duration('30s')",message="timeout must be at most 30s"
 	// +optional
 	Timeout metav1.Duration `json:"timeout,omitzero"`
 }

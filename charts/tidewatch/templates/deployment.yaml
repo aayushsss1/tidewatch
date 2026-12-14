@@ -78,6 +78,12 @@ spec:
         - --workers={{ .Values.operator.workers }}
         - --dry-run={{ .Values.operator.dryRun }}
         - --default-time-to-ready={{ .Values.operator.defaultTimeToReady }}
+        {{- if .Values.operator.allowCrossNamespacePolicies }}
+        - --allow-cross-namespace-policies
+        {{- end }}
+        {{- with .Values.operator.allowedPrometheusURLs }}
+        - --allowed-prometheus-urls={{ join "," . }}
+        {{- end }}
         - --llm-provider={{ .Values.agent.provider }}
         - --llm-model={{ .Values.agent.model }}
         {{- with .Values.llm.baseURL }}

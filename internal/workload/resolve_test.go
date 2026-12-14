@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	v1 "github.com/aayushsss1/tidewatch/api/v1alpha1"
 )
@@ -24,6 +25,8 @@ const (
 	kindDeployment = "Deployment"
 	webName        = "web"
 	kindRollout    = "Rollout"
+	tideKey        = "tide"
+	teamKey        = "team"
 	argoGroup      = "argoproj.io"
 )
 
@@ -59,11 +62,11 @@ func selector(ns []string, labels map[string]string, kinds ...v1.TargetKind) v1.
 
 func newResolver(objs ...client.Object) *Resolver {
 	c := fake.NewClientBuilder().WithScheme(newScheme()).WithObjects(objs...).Build()
-	return &Resolver{Client: c, ScaleSupport: func(schema.GroupVersionKind) bool { return true }}
+	return &Resolver{Client: c, AllowCrossNamespace: true, ScaleSupport: func(schema.GroupVersionKind) bool { return true }}
 }
 
 func TestResolveAll_SelectsByLabelAcrossNamespaces(t *testing.T) {
-	lbl := map[string]string{"tide": "on"}
+	lbl := map[string]string{tideKey: "on"}
 	r := newResolver(
 		deploy("a", webName, lbl),
 		deploy("b", "api", lbl),
@@ -113,6 +116,115 @@ func TestResolveAll_DefaultsToPolicyNamespace(t *testing.T) {
 	ts := got[v1.PolicyRef{Namespace: "a", Name: "p"}]
 	if len(ts) != 1 || ts[0].Namespace != "a" || ts[0].Ref.Name != webName {
 		t.Fatalf("got %+v", ts)
+	}
+}
+
+func strictResolver(objs ...client.Object) *Resolver {
+	r := newResolver(objs...)
+	r.AllowCrossNamespace = false
+	return r
+}
+
+func TestResolveAll_CrossNamespaceDisabledKeepsOwnNamespaceOnly(t *testing.T) {
+	lbl := map[string]string{tideKey: "on"}
+	r := strictResolver(deploy("a", webName, lbl), deploy("b", "api", lbl), deploy("c", "db", lbl))
+	p := policy("a", "p", selector([]string{"c", "a", "b"}, lbl, deployKind))
+	res, err := r.ResolveAll(context.Background(), []v1.TidePolicy{p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := v1.PolicyRef{Namespace: "a", Name: "p"}
+	ts := res.Targets[ref]
+	if len(ts) != 1 || ts[0].Namespace != "a" {
+		t.Fatalf("want only namespace a, got %+v", ts)
+	}
+	if got := res.Dropped[ref]; len(got) != 2 || got[0] != "b" || got[1] != "c" {
+		t.Fatalf("dropped = %v, want [b c]", got)
+	}
+}
+
+func TestResolveAll_CrossNamespaceDisabledForeignOnlySelectsNothing(t *testing.T) {
+	r := strictResolver(deploy("a", webName, nil), deploy("b", webName, nil))
+	p := policy("a", "p", selector([]string{"b"}, nil, deployKind))
+	res, err := r.ResolveAll(context.Background(), []v1.TidePolicy{p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := v1.PolicyRef{Namespace: "a", Name: "p"}
+	if len(res.Targets[ref]) != 0 || len(res.Dropped[ref]) != 1 {
+		t.Fatalf("targets=%+v dropped=%v", res.Targets[ref], res.Dropped[ref])
+	}
+}
+
+func TestResolveAll_CrossNamespaceDisabledEmptyNamespaceSelector(t *testing.T) {
+	objs := []client.Object{
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "a"}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "b"}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system"}},
+		deploy("a", webName, nil), deploy("b", webName, nil), deploy("kube-system", "dns", nil),
+	}
+	r := strictResolver(objs...)
+	sel := selector(nil, nil, deployKind)
+	sel.NamespaceSelector = &metav1.LabelSelector{} // matches every namespace
+	res, err := r.ResolveAll(context.Background(), []v1.TidePolicy{policy("a", "p", sel)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := v1.PolicyRef{Namespace: "a", Name: "p"}
+	if ts := res.Targets[ref]; len(ts) != 1 || ts[0].Namespace != "a" {
+		t.Fatalf("want only namespace a, got %+v", ts)
+	}
+	if got := res.Dropped[ref]; len(got) != 0 {
+		t.Fatalf("selector-matched namespaces must not be named, got %v", got)
+	}
+	if !res.SelectorScoped[ref] {
+		t.Fatal("SelectorScoped should be set for a namespaceSelector reduced to the own namespace")
+	}
+}
+
+func TestResolveAll_CrossNamespaceDisabledSelectorNeverListsNamespaces(t *testing.T) {
+	c := fake.NewClientBuilder().WithScheme(newScheme()).WithObjects(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "a", Labels: map[string]string{teamKey: "x"}}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "b", Labels: map[string]string{teamKey: "x"}}},
+		deploy("a", webName, nil), deploy("b", webName, nil),
+	).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := list.(*corev1.NamespaceList); ok {
+				t.Error("namespaces were listed although cross-namespace policies are disabled")
+			}
+			return cl.List(ctx, list, opts...)
+		},
+	}).Build()
+	r := &Resolver{Client: c}
+	sel := selector(nil, nil, deployKind)
+	sel.NamespaceSelector = &metav1.LabelSelector{MatchLabels: map[string]string{teamKey: "x"}}
+	res, err := r.ResolveAll(context.Background(), []v1.TidePolicy{policy("a", "p", sel)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := v1.PolicyRef{Namespace: "a", Name: "p"}
+	if ts := res.Targets[ref]; len(ts) != 1 || ts[0].Namespace != "a" {
+		t.Fatalf("got %+v", ts)
+	}
+	// A selector that does not match the own namespace selects nothing.
+	sel.NamespaceSelector = &metav1.LabelSelector{MatchLabels: map[string]string{teamKey: "y"}}
+	res, err = r.ResolveAll(context.Background(), []v1.TidePolicy{policy("a", "p", sel)})
+	if err != nil || len(res.Targets[ref]) != 0 {
+		t.Fatalf("err=%v targets=%+v", err, res.Targets[ref])
+	}
+}
+
+func TestResolveAll_CrossNamespaceAllowedKeepsOldBehaviour(t *testing.T) {
+	lbl := map[string]string{tideKey: "on"}
+	r := newResolver(deploy("a", webName, lbl), deploy("b", "api", lbl))
+	p := policy("a", "p", selector([]string{"a", "b"}, lbl, deployKind))
+	res, err := r.ResolveAll(context.Background(), []v1.TidePolicy{p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := v1.PolicyRef{Namespace: "a", Name: "p"}
+	if len(res.Targets[ref]) != 2 || len(res.Dropped) != 0 {
+		t.Fatalf("targets=%+v dropped=%v", res.Targets[ref], res.Dropped)
 	}
 }
 

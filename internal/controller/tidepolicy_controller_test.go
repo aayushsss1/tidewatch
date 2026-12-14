@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -289,6 +290,7 @@ var _ = Describe("TidePolicy Controller", func() {
 	})
 
 	It("cleans up TideWorkloads across namespaces on policy deletion", func() {
+		r.AllowCrossNamespace = true
 		other := newNS()
 		p := policyIn(ns, "pol", nil)
 		p.Spec.Selector.Namespaces = []string{ns, other}
@@ -309,6 +311,86 @@ var _ = Describe("TidePolicy Controller", func() {
 		Expect(apierrors.IsNotFound(err)).To(BeTrue())
 		err = k8sClient.Get(ctx, client.ObjectKeyFromObject(p), &v1.TidePolicy{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	})
+
+	It("creates no TideWorkload outside the policy's namespace unless cross-namespace is allowed", func() {
+		other := newNS()
+		rec := record.NewFakeRecorder(10)
+		r.AllowCrossNamespace, r.Recorder = false, rec
+		p := policyIn(ns, "pol", nil)
+		p.Spec.Selector.Namespaces = []string{ns, other}
+		Expect(k8sClient.Update(ctx, p)).To(Succeed())
+		DeferCleanup(teardown, p)
+		deploy(ns, webName, nil)
+		deploy(other, "api", nil)
+		settle(p, p)
+
+		_, err := getTW(ns, webName)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = getTW(other, "api")
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
+		c := cond(p.Status.Conditions, v1.CondNamespaceScope)
+		Expect(c).NotTo(BeNil())
+		Expect(c.Reason).To(Equal(v1.ReasonCrossNamespaceDisabled))
+		Expect(c.Message).To(ContainSubstring(other))
+		Expect(p.Status.SelectedWorkloads).To(Equal(int32(1)))
+		// One Warning event for the change, not one per reconcile.
+		Expect(rec.Events).To(HaveLen(1))
+		Expect(<-rec.Events).To(ContainSubstring(v1.ReasonCrossNamespaceDisabled))
+	})
+
+	It("applies a namespaceSelector to the own namespace only and names no other namespace", func() {
+		other := newNS()
+		p := policyIn(ns, "pol", nil)
+		p.Spec.Selector.NamespaceSelector = &metav1.LabelSelector{} // would match every namespace
+		Expect(k8sClient.Update(ctx, p)).To(Succeed())
+		DeferCleanup(teardown, p)
+		deploy(ns, webName, nil)
+		deploy(other, "api", nil)
+		settle(p)
+
+		_, err := getTW(ns, webName)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = getTW(other, "api")
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
+		c := cond(p.Status.Conditions, v1.CondNamespaceScope)
+		Expect(c).NotTo(BeNil())
+		Expect(c.Message).To(ContainSubstring("namespaceSelector applies to the policy's own namespace only"))
+		Expect(c.Message).NotTo(ContainSubstring(other))
+	})
+
+	It("deletes TideWorkloads in other namespaces once cross-namespace is turned off", func() {
+		r.AllowCrossNamespace = true
+		other := newNS()
+		p := policyIn(ns, "pol", nil)
+		p.Spec.Selector.Namespaces = []string{ns, other}
+		Expect(k8sClient.Update(ctx, p)).To(Succeed())
+		DeferCleanup(teardown, p)
+		deploy(ns, webName, nil)
+		deploy(other, "api", nil)
+		settle(p)
+		_, err := getTW(other, "api")
+		Expect(err).NotTo(HaveOccurred())
+
+		r.AllowCrossNamespace = false
+		reconcileP(p)
+		_, err = getTW(other, "api")
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		_, err = getTW(ns, webName)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("reports a Prometheus URL the allowlist refuses", func() {
+		allow, err := prom.ParseAllowlist("http://prom.example:9090")
+		Expect(err).NotTo(HaveOccurred())
+		r.AllowedPrometheusURLs = allow
+		p := policyIn(ns, "pol", nil) // minimalPolicy uses a different URL
+		DeferCleanup(teardown, p)
+		settle(p)
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p)).To(Succeed())
+		Expect(cond(p.Status.Conditions, v1.CondReady)).To(HaveField("Reason", v1.ReasonPrometheusURLNotAllowed))
 	})
 
 	It("sets Paused when the workload has tidewatch.dev/paused=true", func() {

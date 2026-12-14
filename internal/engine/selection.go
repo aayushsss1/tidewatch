@@ -19,6 +19,9 @@ import (
 // the target as just read. Errors it cannot judge count as selected, so a
 // transient API failure never stops scaling.
 func (e *Engine) stillSelected(ctx context.Context, pol *v1.TidePolicy, t workload.Target) bool {
+	if !e.opts.AllowCrossNamespace && t.Namespace != pol.Namespace {
+		return false // the resolver drops foreign namespaces too; the controller then deletes the TideWorkload
+	}
 	sel := pol.Spec.Selector
 	ls, err := metav1.LabelSelectorAsSelector(&sel.LabelSelector)
 	if err != nil {

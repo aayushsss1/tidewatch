@@ -42,6 +42,7 @@ type wlState struct {
 	lastRun     time.Time // wall (clock) time of the last evaluation
 	lastAligned time.Time // step-aligned time of the last Record/Observe
 	replicas    int32     // last known replica count, for policy budgets
+	selected    bool      // the policy's selectors still match it; only then does it count in budgets
 
 	// Trigger detection inputs (only maintained when Options.Triggers is set).
 	prevForecasts  []forecast.Forecast // last tick's forecasts, to judge the current step

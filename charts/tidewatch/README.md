@@ -40,9 +40,11 @@ helm upgrade tidewatch ./charts/tidewatch -n tidewatch-system --set agent.provid
 | `serviceAccount.create` / `.name` / `.annotations` | `true` / `""` / `{}` | ServiceAccount settings. |
 | `replicaCount` | `1` | Replicas; more than 1 needs `leaderElection.enabled`. |
 | `leaderElection.enabled` | `true` | `--leader-elect` and its Role. |
-| `operator.workers` | `8` | `--workers`. |
+| `operator.workers` | `8` | `--workers`: parallel evaluation workers, divided among the policies of a tick (`max(1, workers / policies)` each), so total concurrency is at most `max(workers, policies)`. |
 | `operator.dryRun` | `false` | `--dry-run`: never write the scale subresource. |
 | `operator.defaultTimeToReady` | `60s` | `--default-time-to-ready`. |
+| `operator.allowCrossNamespacePolicies` | `false` | `--allow-cross-namespace-policies`: let a TidePolicy select workloads outside its own namespace. Off by default: a policy then acts only on its own namespace. Turn it on only if every namespace allowed to create TidePolicies is trusted with every namespace the policies can reach. |
+| `operator.allowedPrometheusURLs` | `[]` | `--allowed-prometheus-urls` (rendered comma-separated): the Prometheus URLs policies may use. Scheme and host:port must match; the path is a prefix on a segment boundary. Empty accepts any URL. |
 | `operator.slackWebhookSecret` | `""` | `--slack-webhook-secret`: Secret with key `webhookUrl`. When set, the chart also renders a Role that can `get` only that one Secret; when empty, the operator has no Secret access. |
 | `approvals.enforceIdentity` | `true` | Render a `ValidatingAdmissionPolicy` and binding so `tidewatch.dev/approve` and `tidewatch.dev/reject` must be `<incident>@<caller's Kubernetes username>`. Rendered only when the cluster serves `admissionregistration.k8s.io/v1` `ValidatingAdmissionPolicy` (or `approvals.forceRender`). |
 | `approvals.forceRender` | `false` | Render the policy without detecting the API; needed for `helm template` and GitOps rendering without `--api-versions`. |

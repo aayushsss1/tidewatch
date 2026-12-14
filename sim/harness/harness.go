@@ -617,6 +617,9 @@ func (r *run) runTidewatch(ctx context.Context, opts Options, repeat int) error 
 	store := overrides.NewStore()
 	eo := engine.Options{
 		Clock: r.clk, PromFactory: sim.Factory(), Scale: r.cl, Overrides: store, APIReader: c,
+		// The simulator runs on a fake clock: nothing may depend on wall-clock time, so every
+		// policy's pass is awaited in full and no deadline applies.
+		Phase1Deadline: -1, StepWait: -1,
 	}
 	sink := &lateSink{}
 	if r.cfg.Agent {
