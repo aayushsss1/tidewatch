@@ -390,7 +390,10 @@ func (iv *Investigator) source(pol *v1.TidePolicy, inc *Incident) *source {
 	}
 	f := iv.PromFactory
 	if f == nil {
-		f = prom.New
+		allow := iv.AllowedPrometheusURLs
+		f = func(url string, timeout time.Duration) (prom.Querier, error) {
+			return prom.NewWithAllowlist(url, timeout, allow)
+		}
 	}
 	members := map[tools.WorkloadRef]*Member{}
 	for _, m := range inc.Members {

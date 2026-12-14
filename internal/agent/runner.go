@@ -142,7 +142,10 @@ func NewRunner(
 		Correlator: corr, PromFactory: o.PromFactory, AllowedPrometheusURLs: o.AllowedPrometheusURLs, Observer: o.Observer, Ablations: o.Ablations,
 	}
 	if run.inv.PromFactory == nil {
-		run.inv.PromFactory = prom.New
+		allow := o.AllowedPrometheusURLs
+		run.inv.PromFactory = func(url string, timeout time.Duration) (prom.Querier, error) {
+			return prom.NewWithAllowlist(url, timeout, allow)
+		}
 	}
 	return run
 }

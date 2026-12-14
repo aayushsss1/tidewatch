@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"time"
@@ -32,9 +33,24 @@ type querier struct {
 	timeout time.Duration
 }
 
+// MaxResponseBytes caps how much of a Prometheus response is read. The client
+// library buffers a whole body before decoding it, so without a cap a hostile
+// or overloaded server could exhaust the operator's memory.
+const MaxResponseBytes = 16 << 20
+
+// ErrResponseTooLarge is returned when a response exceeds MaxResponseBytes.
+var ErrResponseTooLarge = errors.New("prometheus response exceeds the size limit")
+
 // New returns a Querier for the Prometheus at url; each call is bounded by timeout.
 func New(url string, timeout time.Duration) (Querier, error) {
-	c, err := api.NewClient(api.Config{Address: url})
+	return NewWithAllowlist(url, timeout, nil)
+}
+
+// NewWithAllowlist is New with every outgoing request, redirect hops included,
+// checked against allow (nil allows any URL) and every response size-limited.
+func NewWithAllowlist(url string, timeout time.Duration, allow *Allowlist) (Querier, error) {
+	rt := &guardedTransport{base: api.DefaultRoundTripper, allow: allow}
+	c, err := api.NewClient(api.Config{Address: url, RoundTripper: rt})
 	if err != nil {
 		return nil, fmt.Errorf("creating prometheus client: %w", err)
 	}
@@ -96,4 +112,47 @@ func (q *querier) Ready(ctx context.Context) error {
 		return fmt.Errorf("prometheus not ready: status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// guardedTransport enforces the allowlist on every request the HTTP client
+// makes (the client calls RoundTrip once per redirect hop) and caps response size.
+type guardedTransport struct {
+	base  http.RoundTripper
+	allow *Allowlist
+}
+
+func (t *guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := t.allow.Check(req.URL.String()); err != nil {
+		return nil, err
+	}
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.ContentLength > MaxResponseBytes {
+		_ = resp.Body.Close()
+		return nil, ErrResponseTooLarge
+	}
+	resp.Body = &limitedBody{ReadCloser: resp.Body, left: MaxResponseBytes}
+	return resp, nil
+}
+
+type limitedBody struct {
+	io.ReadCloser
+	left int64
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	if b.left < 0 {
+		return 0, ErrResponseTooLarge
+	}
+	if int64(len(p)) > b.left+1 {
+		p = p[:b.left+1] // read one byte past the cap to detect overflow
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.left -= int64(n)
+	if b.left < 0 {
+		return n, ErrResponseTooLarge
+	}
+	return n, err
 }
