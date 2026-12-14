@@ -16,6 +16,10 @@ helm upgrade --install tidewatch ./charts/tidewatch -n tidewatch-system \
 - The alerts that use `job=` assume the operator target's `job` label is the metrics Service name; override with `prometheusRule.jobName`.
 - `make demo` loads the same dashboard JSON into the demo Grafana (`kubectl -n monitoring port-forward svc/kps-grafana 3000:80`, then open http://localhost:3000/d/tidewatch).
 
+## Scrape TLS
+
+The operator serves metrics over HTTPS with a self-signed certificate and requires a bearer token. Out of the box the ServiceMonitor uses `insecureSkipVerify: true`, so scraping works immediately but Prometheus sends its token without verifying the server certificate. To verify it, set `metrics.certManager.enabled=true` (cert-manager issues the certificate and the ServiceMonitor trusts its CA) or provide a CA with `serviceMonitor.tlsCA.secretName` / `serviceMonitor.tlsCA.configMapName`. See the [chart README](https://github.com/aayushsss1/tidewatch/blob/main/charts/tidewatch/README.md#tls-verification-trade-off).
+
 ## Dashboard
 
 The dashboard (uid `tidewatch`) has a `datasource` variable and multi-select `namespace` and `workload` variables (both include All).
