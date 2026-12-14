@@ -46,3 +46,13 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- define "tidewatch.image" -}}
 {{- printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) }}
 {{- end }}
+
+{{/* Name of the Secret that holds the metrics serving certificate (cert-manager mode). */}}
+{{- define "tidewatch.metricsCertSecret" -}}
+{{- default (printf "%s-metrics-cert" (include "tidewatch.fullname" .)) .Values.metrics.certManager.secretName -}}
+{{- end }}
+
+{{/* Verification is on when cert-manager issues the cert or a CA is provided. */}}
+{{- define "tidewatch.metricsVerified" -}}
+{{- if or .Values.metrics.certManager.enabled .Values.serviceMonitor.tlsCA.secretName .Values.serviceMonitor.tlsCA.configMapName -}}true{{- end -}}
+{{- end }}

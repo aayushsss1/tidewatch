@@ -58,7 +58,11 @@ helm upgrade tidewatch ./charts/tidewatch -n tidewatch-system --set agent.provid
 | `metrics.service.type` / `.annotations` | `ClusterIP` / `{}` | Metrics Service. |
 | `serviceMonitor.enabled` | `false` | Create a Prometheus Operator ServiceMonitor. |
 | `serviceMonitor.interval`, `.scrapeTimeout`, `.labels` | unset | ServiceMonitor tuning. |
-| `serviceMonitor.insecureSkipVerify` | `true` | Skip verification of the self-signed metrics cert. |
+| `serviceMonitor.insecureSkipVerify` | `true` | Skip verification of the self-signed metrics cert. Ignored when a CA is configured. |
+| `serviceMonitor.tlsCA.secretName` / `.configMapName` / `.key` | unset / unset / `ca.crt` | CA that Prometheus trusts for the metrics cert (same namespace as the release; set one). |
+| `serviceMonitor.serverName` | `<metrics-service>.<ns>.svc` | TLS server name to verify when a CA is configured. |
+| `metrics.certManager.enabled` | `false` | cert-manager issues the metrics serving cert, the manager mounts it and the ServiceMonitor verifies it. |
+| `metrics.certManager.issuerRef` / `.secretName` | `{}` / `<release>-metrics-cert` | Existing (Cluster)Issuer to use instead of a chart-owned self-signed Issuer; Secret name. |
 | `grafanaDashboard.enabled` | `false` | Render a ConfigMap with the Grafana dashboard. See [docs/observability.md](../../docs/observability.md). |
 | `grafanaDashboard.labels`, `.annotations`, `.namespace` | `grafana_dashboard: "1"`, unset, release namespace | Sidecar label, e.g. `grafana_folder` annotation, target namespace. |
 | `prometheusRule.enabled` | `false` | Create a PrometheusRule with the Tidewatch alerts. |
@@ -76,6 +80,22 @@ helm upgrade tidewatch ./charts/tidewatch -n tidewatch-system --set agent.provid
 ## Metrics
 
 With the default secure metrics, scrapers authenticate with a ServiceAccount token. Bind the `<release>-metrics-reader` ClusterRole to the scraper's identity.
+
+### TLS verification trade-off
+
+By default the manager serves a self-signed certificate that Prometheus cannot verify, so the ServiceMonitor sets `insecureSkipVerify: true`. Scraping works with no extra setup, but Prometheus then sends its ServiceAccount bearer token to whatever answers on the metrics Service address, without checking who it is. A pod that can intercept that traffic could capture a token that is accepted by anything that trusts it. Verify the certificate when the cluster network is shared or you do not fully trust it:
+
+```sh
+# cert-manager issues the cert, the pod mounts it, the ServiceMonitor verifies it (serverName and CA are automatic)
+helm upgrade --install tidewatch ./charts/tidewatch -n tidewatch-system \
+  --set serviceMonitor.enabled=true --set metrics.certManager.enabled=true
+
+# or bring your own cert: mount it with extraArgs/extra volumes and give Prometheus its CA
+helm upgrade --install tidewatch ./charts/tidewatch -n tidewatch-system \
+  --set serviceMonitor.enabled=true --set serviceMonitor.tlsCA.secretName=metrics-ca
+```
+
+With `metrics.certManager.enabled`, the certificate covers `<release>-metrics-service.<ns>.svc` (and `.svc.cluster.local`); the Prometheus Operator reads the CA from the Secret in the release namespace.
 
 ## Development
 

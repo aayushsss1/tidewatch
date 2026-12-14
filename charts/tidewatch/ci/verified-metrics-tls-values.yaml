@@ -1,0 +1,7 @@
+# Verified metrics scraping: cert-manager issues the serving cert and the ServiceMonitor verifies it.
+# Used by the chart CI to lint and validate this configuration.
+metrics:
+  certManager:
+    enabled: true
+serviceMonitor:
+  enabled: true
