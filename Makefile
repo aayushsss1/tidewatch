@@ -117,7 +117,7 @@ CSV ?= $(OUT)/results.csv
 REPORT_OUT ?= $(OUT)/report
 
 .PHONY: bench-report
-bench-report: ## Render a benchmark report: make bench-report CSV=bin/bench/results.csv OUT=docs/benchmarks/<run-name> (needs python3).
+bench-report: ## Render a benchmark report: make bench-report CSV=bin/bench/results.csv OUT=docs/benchmarks/<run-name> (needs python3.12; the hashed requirements are locked with 3.12).
 	@test -x "$(BENCH_VENV)/bin/python" || python3 -m venv "$(BENCH_VENV)"
 	@if ! cmp -s scripts/bench/requirements.txt "$(BENCH_VENV)/.requirements.installed"; then \
 		"$(BENCH_VENV)/bin/pip" install -q --require-hashes -r scripts/bench/requirements.txt && cp scripts/bench/requirements.txt "$(BENCH_VENV)/.requirements.installed"; fi
