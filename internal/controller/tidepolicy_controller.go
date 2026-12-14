@@ -154,7 +154,7 @@ func (r *TidePolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	// selectedWorkloads counts conflicted targets too: they are selected, just in conflict.
-	if err := r.updatePolicyStatus(ctx, &policy, int32(len(targets)), conflicts, res.Issues[ref], res.Dropped[ref]); err != nil {
+	if err := r.updatePolicyStatus(ctx, &policy, int32(len(targets)), conflicts, res.Issues[ref], res.Dropped[ref], res.SelectorScoped[ref]); err != nil {
 		return ctrl.Result{}, err
 	}
 	if requeue {
@@ -293,7 +293,7 @@ func (r *TidePolicyReconciler) ensureTideWorkload(
 }
 
 func (r *TidePolicyReconciler) updatePolicyStatus(
-	ctx context.Context, policy *v1.TidePolicy, selected int32, conflicts, issues, dropped []string,
+	ctx context.Context, policy *v1.TidePolicy, selected int32, conflicts, issues, dropped []string, selectorScoped bool,
 ) error {
 	ready := metav1.Condition{Type: v1.CondReady, Status: metav1.ConditionTrue, Reason: "resolved"}
 	if len(issues) > 0 {
@@ -304,10 +304,10 @@ func (r *TidePolicyReconciler) updatePolicyStatus(
 		ready.Message = "spec.prometheus.url is not allowed by the operator's --allowed-prometheus-urls"
 	}
 	var scope *metav1.Condition
-	if len(dropped) > 0 {
+	if len(dropped) > 0 || selectorScoped {
 		scope = &metav1.Condition{
 			Type: v1.CondNamespaceScope, Status: metav1.ConditionFalse, Reason: v1.ReasonCrossNamespaceDisabled,
-			Message: droppedMessage(dropped),
+			Message: droppedMessage(dropped, selectorScoped),
 		}
 	}
 	scopeChanged := false
@@ -346,15 +346,22 @@ func (r *TidePolicyReconciler) updatePolicyStatus(
 // maxDroppedNames caps how many namespace names a condition message lists.
 const maxDroppedNames = 5
 
-func droppedMessage(dropped []string) string {
-	shown := dropped
-	more := ""
-	if len(shown) > maxDroppedNames {
-		more = fmt.Sprintf(" and %d more", len(shown)-maxDroppedNames)
-		shown = shown[:maxDroppedNames]
+func droppedMessage(dropped []string, selectorScoped bool) string {
+	msg := "Selection outside the policy's own namespace is ignored (cross-namespace policies are disabled; " +
+		"the operator needs --allow-cross-namespace-policies)"
+	var parts []string
+	if len(dropped) > 0 {
+		shown, more := dropped, ""
+		if len(shown) > maxDroppedNames {
+			more = fmt.Sprintf(" and %d more", len(shown)-maxDroppedNames)
+			shown = shown[:maxDroppedNames]
+		}
+		parts = append(parts, "ignored namespaces: "+strings.Join(shown, ", ")+more)
 	}
-	return fmt.Sprintf("Ignored namespaces outside the policy's own (cross-namespace policies are disabled; "+
-		"the operator needs --allow-cross-namespace-policies): %s%s", strings.Join(shown, ", "), more)
+	if selectorScoped {
+		parts = append(parts, "namespaceSelector applies to the policy's own namespace only")
+	}
+	return msg + ": " + strings.Join(parts, "; ")
 }
 
 // allPolicies enqueues every TidePolicy; workload changes can affect any selector.

@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	v1 "github.com/aayushsss1/tidewatch/api/v1alpha1"
 )
@@ -25,6 +26,7 @@ const (
 	webName        = "web"
 	kindRollout    = "Rollout"
 	tideKey        = "tide"
+	teamKey        = "team"
 	argoGroup      = "argoproj.io"
 )
 
@@ -172,8 +174,43 @@ func TestResolveAll_CrossNamespaceDisabledEmptyNamespaceSelector(t *testing.T) {
 	if ts := res.Targets[ref]; len(ts) != 1 || ts[0].Namespace != "a" {
 		t.Fatalf("want only namespace a, got %+v", ts)
 	}
-	if got := res.Dropped[ref]; len(got) != 2 || got[0] != "b" || got[1] != "kube-system" {
-		t.Fatalf("dropped = %v", got)
+	if got := res.Dropped[ref]; len(got) != 0 {
+		t.Fatalf("selector-matched namespaces must not be named, got %v", got)
+	}
+	if !res.SelectorScoped[ref] {
+		t.Fatal("SelectorScoped should be set for a namespaceSelector reduced to the own namespace")
+	}
+}
+
+func TestResolveAll_CrossNamespaceDisabledSelectorNeverListsNamespaces(t *testing.T) {
+	c := fake.NewClientBuilder().WithScheme(newScheme()).WithObjects(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "a", Labels: map[string]string{teamKey: "x"}}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "b", Labels: map[string]string{teamKey: "x"}}},
+		deploy("a", webName, nil), deploy("b", webName, nil),
+	).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := list.(*corev1.NamespaceList); ok {
+				t.Error("namespaces were listed although cross-namespace policies are disabled")
+			}
+			return cl.List(ctx, list, opts...)
+		},
+	}).Build()
+	r := &Resolver{Client: c}
+	sel := selector(nil, nil, deployKind)
+	sel.NamespaceSelector = &metav1.LabelSelector{MatchLabels: map[string]string{teamKey: "x"}}
+	res, err := r.ResolveAll(context.Background(), []v1.TidePolicy{policy("a", "p", sel)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := v1.PolicyRef{Namespace: "a", Name: "p"}
+	if ts := res.Targets[ref]; len(ts) != 1 || ts[0].Namespace != "a" {
+		t.Fatalf("got %+v", ts)
+	}
+	// A selector that does not match the own namespace selects nothing.
+	sel.NamespaceSelector = &metav1.LabelSelector{MatchLabels: map[string]string{teamKey: "y"}}
+	res, err = r.ResolveAll(context.Background(), []v1.TidePolicy{policy("a", "p", sel)})
+	if err != nil || len(res.Targets[ref]) != 0 {
+		t.Fatalf("err=%v targets=%+v", err, res.Targets[ref])
 	}
 }
 
