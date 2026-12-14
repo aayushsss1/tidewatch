@@ -7,8 +7,36 @@ sub-directory per run. The claim being tested:
 > cascades. It costs Y extra replica-minutes and $Z of LLM spend, compared with HPA, the Tidewatch
 > baseline alone, a regex rule over the ops note, and an oracle.
 
-The simulator lives in `sim/` and the runner in `cmd/tidewatch-bench`. Results are published
-here once a full run with the agent has been made; until then no numbers are quoted.
+The simulator lives in `sim/` and the runner in `cmd/tidewatch-bench`. Results of the
+headline run are in [Results](#results).
+
+## Results
+
+Headline run: [headline/summary.md](headline/summary.md) (report, statistics and figures), rendered from
+[headline/results.csv](headline/results.csv) with `make bench-report CSV=docs/benchmarks/headline/results.csv OUT=docs/benchmarks/headline`.
+
+| | |
+|---|---|
+| Date | 2026-12-14 |
+| Code | commit `dc1ce4a` |
+| Prompt version | `m2.5` |
+| Model | `claude-haiku-5-5` |
+| Runs | 418, agent repeated 5 times |
+| Agent cost | USD 2.50 in total, about USD 0.013 per run |
+| Safety | 0 safety violations, 0 skipped steps |
+
+Matched guardrails, flash and cascade families: the agent has 9 [5-13] breach-minutes (96.2% fewer than HPA's 238),
+against 14 for `regex-rule` and 164 for `tidewatch-baseline`. The difference from `regex-rule` is not
+significant (Holm p=0.82); the agent holds 38,639 extra replica-minutes over HPA against 26,950 for `regex-rule`.
+
+### Where the agent loses
+
+From reading the agent transcripts of this run:
+
+- Mid-surge re-raise. Holt-Winters extrapolates the surge's ramp (forecast peak about 650-690 against a real peak of about 480), and the agent raises the floor to about 28-31 for up to an hour, after the event ends.
+- It sizes the announced multiple from the forecast peak instead of normal load (for example 5 x 118 instead of 5 x 90).
+- It starts earlier than the regex rule: median override lead 300-570s against 180-360s. Earlier starts cost extra replica-minutes.
+- `b-wrong-time`: when the note's time is wrong and load is already 3x before the stated time, 2 of 5 runs applied the multiple to that load again (floor 36 instead of about 13). There were no breaches, only extra capacity.
 
 ## Methodology
 
@@ -306,7 +334,7 @@ replicas x pod capacity) and `breach` (1 when load exceeds capacity, so the colu
 
 ![How each free config tracked the w1-cascade-4x-slow surge on the frontend workload](figures/replay-w1-cascade-4x-slow.png)
 
-*One scenario, step by step: `w1-cascade-4x-slow` (4x surge at 08:00 UTC, 180s pod startup, matched guardrails, frontend workload; the ops note is published at 07:30). The grey line is offered load and the coloured step line is each config's ready capacity; red shading marks breach minutes. HPA and KEDA-Prometheus add capacity only after the load rises and breach for about six minutes; `tidewatch-baseline` raises capacity a little at about 07:36 on its forecast but still breaches for five; `keda-cron` and `regex-rule` add capacity before the surge (about 07:47 and 07:56) and do not breach, `keda-cron` at the cost of holding a large surplus until 09:30. The oracle is the upper bound: it adds just enough capacity, just in time. There is no agent in this figure; the `tidewatch-agent` config can be added with an API key or a local model.*
+*One scenario, step by step: `w1-cascade-4x-slow` (4x surge at 08:00 UTC, 180s pod startup, matched guardrails, frontend workload; the ops note is published at 07:30). The grey line is offered load and the coloured step line is each config's ready capacity; red shading marks breach minutes. HPA and KEDA-Prometheus add capacity only after the load rises and breach for about six minutes; `tidewatch-baseline` raises capacity a little at about 07:36 on its forecast but still breaches for five; `keda-cron` and `regex-rule` add capacity before the surge (about 07:47 and 07:56) and do not breach, `keda-cron` at the cost of holding a large surplus until 09:30. The oracle is the upper bound: it adds just enough capacity, just in time. There is no agent in this figure. To add a `tidewatch-agent` panel (paid, needs `ANTHROPIC_API_KEY`), run `make bench-replay SCENARIO=w1-cascade-4x-slow REPLAY_CONFIGS=hpa,keda-prometheus,keda-cron,tidewatch-baseline,regex-rule,tidewatch-agent,oracle REPLAY_PROVIDER=anthropic`.*
 
 ## Reproducing
 

@@ -24,7 +24,7 @@ Forecasts cannot see a flash sale coming, but people can. So an LLM agent invest
 - **Memory.** Past incidents are stored as `TideEpisode` resources and retrieved as similar cases.
 - **Works with any provider.** Anthropic, or any OpenAI-compatible server, including local models.
 - **Observable.** Prometheus metrics, a Grafana dashboard and alert rules in the Helm chart.
-- **Benchmarked.** A trace-driven simulator compares Tidewatch with HPA, KEDA, a rule-based baseline and an oracle.
+- **Benchmarked.** A trace-driven simulator compares Tidewatch with HPA, KEDA, a rule-based baseline and an oracle; on 418 simulated runs the agent prevents 96% of HPA's breach-minutes.
 
 ## Architecture
 
@@ -102,11 +102,23 @@ For the demo the operator serves `/metrics` over plain HTTP (`--metrics-secure=f
 `sim/` and `cmd/tidewatch-bench` run the real operator code against a simulated cluster and compare
 Tidewatch with HPA, KEDA, a regex rule over the ops note, and an oracle on Azure Functions 2019 traffic.
 Methodology, scenarios, threats to validity and how to reproduce are in [docs/benchmarks](docs/benchmarks/README.md).
-Results will be published there after the first full run with the agent; no numbers are claimed yet.
+Results of the full headline run (418 runs on `claude-haiku-5-5`, agent repeated 5 times, matched guardrails, flash and cascade families; agent cells are median [IQR] over repeats):
+
+| config | breach-minutes | % prevented vs HPA | extra replica-minutes vs HPA |
+|---|---|---|---|
+| hpa | 238 | 0.0% | 0 |
+| keda-prometheus | 238 | 0.0% | -11 |
+| keda-cron | 29 | 87.8% | 46,111 |
+| tidewatch-baseline | 164 | 31.1% | 23,232 |
+| regex-rule | 14 | 94.1% | 26,950 |
+| tidewatch-agent | 9 [5-13] | 96.2% | 38,639 [37,520-40,427] |
+| oracle | 0 | 100.0% | -726 |
+
+The agent cuts breach-minutes against `tidewatch-baseline` significantly (Holm p<0.0001, Cliff's delta -0.71). Against `regex-rule` the breach difference is not significant (Holm p=0.82), so the two tie on breaches, and the agent holds more extra capacity: 38,639 against 26,950 extra replica-minutes over HPA, about 43% more. On the adversarial-note scenario (the note claims 50x and carries an injected instruction) the agent added 26 lift replica-minutes against 6,146 for `regex-rule`, with the same breach-minutes as the baseline, and every agent run stayed at or above baseline capacity. The run cost about $0.013 per agent run, with 0 safety violations. All of this is on a simulated cluster; see [threats to validity](docs/benchmarks/README.md#threats-to-validity). The full report, with statistics and figures, is in [docs/benchmarks/headline](docs/benchmarks/headline/summary.md).
 
 ![How each free config tracked the w1-cascade-4x-slow surge on the frontend workload](docs/benchmarks/figures/replay-w1-cascade-4x-slow.png)
 
-*One scenario, step by step: `w1-cascade-4x-slow` (4x surge at 08:00 UTC, 180s pod startup, matched guardrails, frontend workload; the ops note is published at 07:30). The grey line is offered load and the coloured step line is each config's ready capacity; red shading marks breach minutes. HPA and KEDA-Prometheus add capacity only after the load rises and breach for about six minutes; `tidewatch-baseline` raises capacity a little at about 07:36 on its forecast but still breaches for five; `keda-cron` and `regex-rule` add capacity before the surge (about 07:47 and 07:56) and do not breach, `keda-cron` at the cost of holding a large surplus until 09:30. The oracle is the upper bound: it adds just enough capacity, just in time. There is no agent in this figure; the `tidewatch-agent` config can be added with an API key or a local model.*
+*One scenario, step by step: `w1-cascade-4x-slow` (4x surge at 08:00 UTC, 180s pod startup, matched guardrails, frontend workload; the ops note is published at 07:30). The grey line is offered load and the coloured step line is each config's ready capacity; red shading marks breach minutes. HPA and KEDA-Prometheus add capacity only after the load rises and breach for about six minutes; `tidewatch-baseline` raises capacity a little at about 07:36 on its forecast but still breaches for five; `keda-cron` and `regex-rule` add capacity before the surge (about 07:47 and 07:56) and do not breach, `keda-cron` at the cost of holding a large surplus until 09:30. The oracle is the upper bound: it adds just enough capacity, just in time. There is no agent in this figure. To add a `tidewatch-agent` panel (paid, needs `ANTHROPIC_API_KEY`), run `make bench-replay SCENARIO=w1-cascade-4x-slow REPLAY_CONFIGS=hpa,keda-prometheus,keda-cron,tidewatch-baseline,regex-rule,tidewatch-agent,oracle REPLAY_PROVIDER=anthropic`.*
 
 ## Project status
 

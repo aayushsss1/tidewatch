@@ -8,6 +8,7 @@ All notable changes to Tidewatch are documented here. The format follows
 
 ### Added
 
+- Benchmarks: published the headline results (418 runs, `claude-haiku-5-5`, 5 agent repeats, about USD 2.50) in `docs/benchmarks/headline`, with the raw `results.csv`, a results section in the README, and a list of where the agent loses. `make bench-replay` takes `REPLAY_PROVIDER` and an overridable `REPLAY_CONFIGS` so the agent panel can be added.
 - Operator: `TidePolicy` selects Deployments and the controller manages one `TideWorkload` per target, writing the scale subresource.
 - Forecast engine: load is forecast from Prometheus with Holt-Winters and seasonal-naive models (`pkg/forecast`), with accuracy tracking and prediction intervals. Baseline replicas are computed ahead of time using a time-to-ready lookahead.
 - Guardrails: cooldowns, maximum step, scale-down stabilization, min/max bounds, degraded-data handling (scale up only), and HPA conflict detection. Scale-down guardrails survive operator restarts.
