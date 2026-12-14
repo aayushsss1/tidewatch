@@ -225,3 +225,31 @@ func TestNotifier_SlackErrorLogDoesNotLeakWebhookURL(t *testing.T) {
 		t.Fatalf("webhook URL leaked into logs:\n%s", all)
 	}
 }
+
+func TestNotifier_BuildRequestErrorDoesNotLeakWebhookURL(t *testing.T) {
+	const token = "SENTINELTOKEN"
+	// A control character makes http.NewRequest fail with an error that quotes the URL.
+	hook := "https://hooks.slack.com/services/\x7f/" + token
+
+	var mu sync.Mutex
+	var logs []string
+	sink := funcr.New(func(prefix, args string) {
+		mu.Lock()
+		defer mu.Unlock()
+		logs = append(logs, prefix+" "+args)
+	}, funcr.Options{})
+	ctx := logr.NewContext(context.Background(), sink)
+
+	n := NewNotifier(record.NewFakeRecorder(10), hook, nil)
+	inc, pend := notifIncident()
+	n.Pending(ctx, inc, pend)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(logs) == 0 {
+		t.Fatal("expected an error log for the failed request build")
+	}
+	if all := strings.Join(logs, "\n"); strings.Contains(all, token) || strings.Contains(all, "hooks.slack.com") {
+		t.Fatalf("webhook URL leaked into logs:\n%s", all)
+	}
+}

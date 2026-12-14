@@ -19,8 +19,11 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
+	"net/url"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -129,7 +132,34 @@ func webhookURL(r client.Reader, secret string) string {
 		setupLog.Error(err, "Reading Slack webhook secret; Slack disabled", "secret", secret)
 		return ""
 	}
-	return string(sec.Data[webhookSecretKey])
+	u, err := validateWebhookURL(string(sec.Data[webhookSecretKey]))
+	if err != nil {
+		// The error never contains the value: the URL is a secret.
+		setupLog.Error(err, "Slack webhook secret is invalid; Slack disabled", "secret", secret, "key", webhookSecretKey)
+		return ""
+	}
+	return u
+}
+
+// validateWebhookURL trims surrounding whitespace (a Secret made from a file usually
+// ends with a newline) and checks that raw is an absolute https URL with a host. Its
+// errors describe the problem without quoting raw, which is a secret.
+func validateWebhookURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", errors.New("the webhook URL is empty")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", errors.New("the webhook URL cannot be parsed")
+	}
+	if u.Scheme != "https" {
+		return "", errors.New("the webhook URL must use https")
+	}
+	if u.Hostname() == "" {
+		return "", errors.New("the webhook URL has no host")
+	}
+	return raw, nil
 }
 
 // nolint:gocyclo
