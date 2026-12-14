@@ -100,7 +100,13 @@ func newProvider(name, model, baseURL string) llm.Provider {
 		}
 		return llm.Instrument(anthropic.New(key, model))
 	case providerOpenAI:
-		return llm.Instrument(openai.New(os.Getenv(apiKeyEnv), model, openai.WithBaseURL(baseURL)))
+		key := os.Getenv(apiKeyEnv)
+		if host, bad := llm.SendsKeyInCleartext(baseURL, key != ""); bad {
+			setupLog.Info("WARNING: --llm-base-url uses plain http and an API key is set; the key is sent unencrypted. "+
+				"Use https, or a loopback address for a local server",
+				"host", host, "env", apiKeyEnv)
+		}
+		return llm.Instrument(openai.New(key, model, openai.WithBaseURL(baseURL)))
 	}
 	setupLog.Error(nil, "Unknown --llm-provider; agent disabled", "provider", name)
 	return nil

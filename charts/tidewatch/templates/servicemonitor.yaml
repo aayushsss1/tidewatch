@@ -23,7 +23,26 @@ spec:
     {{- if .Values.metrics.secure }}
     bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
     tlsConfig:
+      {{- if include "tidewatch.metricsVerified" . }}
+      insecureSkipVerify: false
+      serverName: {{ default (printf "%s-metrics-service.%s.svc" (include "tidewatch.fullname" .) .Release.Namespace) .Values.serviceMonitor.serverName | quote }}
+      ca:
+        {{- if .Values.metrics.certManager.enabled }}
+        secret:
+          name: {{ include "tidewatch.metricsCertSecret" . }}
+          key: ca.crt
+        {{- else if .Values.serviceMonitor.tlsCA.secretName }}
+        secret:
+          name: {{ .Values.serviceMonitor.tlsCA.secretName }}
+          key: {{ .Values.serviceMonitor.tlsCA.key }}
+        {{- else }}
+        configMap:
+          name: {{ .Values.serviceMonitor.tlsCA.configMapName }}
+          key: {{ .Values.serviceMonitor.tlsCA.key }}
+        {{- end }}
+      {{- else }}
       insecureSkipVerify: {{ .Values.serviceMonitor.insecureSkipVerify }}
+      {{- end }}
     {{- end }}
   namespaceSelector:
     matchNames:

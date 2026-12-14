@@ -59,9 +59,11 @@ fi
 kubectl config use-context "$CTX" >/dev/null
 
 step "2/9 kube-prometheus-stack (release kps, namespace monitoring)"
+# Pinned chart version; bump deliberately (hack/bench-kind.sh has its own KPS_VERSION).
+KPS_VERSION="${KPS_VERSION:-96.2.1}"
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1 || true
 helm repo update prometheus-community >/dev/null
-helm upgrade --install kps prometheus-community/kube-prometheus-stack \
+helm upgrade --install kps prometheus-community/kube-prometheus-stack --version "$KPS_VERSION" \
   --kube-context "$CTX" --namespace monitoring --create-namespace \
   -f demo/prometheus-values.yaml --wait --timeout 8m
 k -n monitoring rollout status "statefulset/prometheus-kps-kube-prometheus-stack-prometheus" --timeout=5m

@@ -35,6 +35,15 @@ All notable changes to Tidewatch are documented here. The format follows
 - With the NoMemory ablation the `episodeRefs` field of a proposal is ignored.
 - Documentation: `maxTotalReplicas` is a per-policy budget, only investigator skips emit `InvestigationSkipped` Events, the operator Deployment name in the log command, and the pre-release chart install now overrides the image.
 
+### Security
+
+- Container base images (builder and distroless) are pinned by multi-arch digest, as is the devcontainer image.
+- CI and script downloads are pinned and verified: Helm version in the release workflow, SHA-256 checks for promtool and kubeconform, pinned kube-prometheus-stack chart in `hack/demo.sh`, and pinned, checksummed kind, kubebuilder and kubectl in the devcontainer.
+- Python dependencies for the benchmark report and the docs build are locked with hashes (`requirements.in` compiled to `requirements.txt`) and installed with `--require-hashes`.
+- The operator and `tidewatch-bench` warn at startup when an API key is configured and the LLM base URL is plain `http` to a non-loopback host.
+- Chart: verified TLS for metrics scraping via `metrics.certManager.enabled` or `serviceMonitor.tlsCA.*` (the default still skips verification); trade-off documented.
+- Docs: the data sent to the LLM provider now lists event messages, ConfigMap notes and full image references.
+
 ## [0.1.0]
 
 Not yet released.

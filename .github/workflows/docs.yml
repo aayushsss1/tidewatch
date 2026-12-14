@@ -24,7 +24,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install MkDocs
-        run: pip install -r docs/requirements.txt
+        run: pip install --require-hashes -r docs/requirements.txt
 
       - name: Build the site (strict, not deployed)
         run: mkdocs build --strict

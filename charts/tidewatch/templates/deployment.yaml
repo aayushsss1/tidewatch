@@ -1,3 +1,18 @@
+{{- if and .Values.metrics.certManager.enabled (not (and .Values.metrics.enabled .Values.metrics.secure)) }}
+{{- fail "metrics.certManager.enabled requires metrics.enabled=true and metrics.secure=true" }}
+{{- end }}
+{{- if and .Values.metrics.certManager.enabled .Values.metrics.existingCertSecret }}
+{{- fail "set only one of metrics.certManager.enabled and metrics.existingCertSecret" }}
+{{- end }}
+{{- if and .Values.metrics.existingCertSecret (not (and .Values.metrics.enabled .Values.metrics.secure)) }}
+{{- fail "metrics.existingCertSecret requires metrics.enabled=true and metrics.secure=true" }}
+{{- end }}
+{{- if and (or .Values.serviceMonitor.tlsCA.secretName .Values.serviceMonitor.tlsCA.configMapName) (not (include "tidewatch.metricsCertMounted" .)) }}
+{{- fail "serviceMonitor.tlsCA requires metrics.existingCertSecret (your own certificate) or metrics.certManager.enabled; otherwise the manager serves a self-signed certificate the CA cannot verify" }}
+{{- end }}
+{{- if and .Values.serviceMonitor.tlsCA.secretName .Values.serviceMonitor.tlsCA.configMapName }}
+{{- fail "set only one of serviceMonitor.tlsCA.secretName and serviceMonitor.tlsCA.configMapName" }}
+{{- end }}
 {{- if and (gt (int .Values.replicaCount) 1) (not .Values.leaderElection.enabled) }}
 {{- fail "replicaCount > 1 requires leaderElection.enabled=true" }}
 {{- end }}
@@ -47,6 +62,9 @@ spec:
         {{- if .Values.metrics.enabled }}
         - --metrics-bind-address=:{{ .Values.metrics.port }}
         - --metrics-secure={{ .Values.metrics.secure }}
+        {{- if include "tidewatch.metricsCertMounted" . }}
+        - --metrics-cert-path=/etc/tidewatch/metrics-certs
+        {{- end }}
         {{- else }}
         - --metrics-bind-address=0
         {{- end }}
@@ -110,8 +128,20 @@ spec:
             port: {{ .Values.healthProbePort }}
           initialDelaySeconds: 5
           periodSeconds: 10
+        {{- if include "tidewatch.metricsCertMounted" . }}
+        volumeMounts:
+        - name: metrics-certs
+          mountPath: /etc/tidewatch/metrics-certs
+          readOnly: true
+        {{- end }}
         resources:
           {{- toYaml .Values.resources | nindent 10 }}
+      {{- if include "tidewatch.metricsCertMounted" . }}
+      volumes:
+      - name: metrics-certs
+        secret:
+          secretName: {{ include "tidewatch.metricsCertSecret" . }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

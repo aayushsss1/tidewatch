@@ -118,12 +118,12 @@ Only what the tools return, and only when an investigation runs:
 
 - workload names and namespaces;
 - metric summaries and forecast numbers (peaks, intervals, accuracy, replica counts, resource requests and limits);
-- Kubernetes event messages, truncated to 200 characters. Set `spec.agent.redactEventMessages: true` to omit the messages entirely;
+- Kubernetes event messages for the incident's workloads, truncated to 200 characters. Event text can contain arbitrary strings from controllers and applications, so set `spec.agent.redactEventMessages: true` (only the message is dropped; reason and metadata are still sent) if that is sensitive;
 - results of PromQL queries the agent runs, limited to the incident's namespaces;
-- the text of your ops notes and any episode notes;
-- image tags from rollout history.
+- the text of your ops notes: `spec.agent.context.notes` and the contents of the ConfigMap it references, in full, plus any episode notes. Do not put credentials or personal data in notes;
+- full container image references (registry, repository and tag) from rollout history.
 
-Secrets and full pod specs are never sent. Each investigation also records which tools it called (tool name, truncated arguments, result size, latency) in the decision's `trace` on the TideWorkload, so you can audit what it looked at.
+All of this goes to the configured provider, so with a hosted API it leaves your cluster. Use `--llm-provider=openai` with a local server (Ollama, vLLM) to keep it in your network. Secrets and full pod specs are never sent. Each investigation also records which tools it called (tool name, truncated arguments, result size, latency) in the decision's `trace` on the TideWorkload, so you can audit what it looked at.
 
 ## Cost
 

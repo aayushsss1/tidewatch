@@ -29,6 +29,8 @@ jobs:
           helm lint charts/tidewatch
           helm lint charts/tidewatch --set serviceMonitor.enabled=true --set llm.baseURL=http://llm.example
           helm lint charts/tidewatch --set grafanaDashboard.enabled=true --set prometheusRule.enabled=true
+          helm lint charts/tidewatch -f charts/tidewatch/ci/verified-metrics-tls-values.yaml
+          helm lint charts/tidewatch --set serviceMonitor.enabled=true --set metrics.existingCertSecret=metrics-cert --set serviceMonitor.tlsCA.secretName=metrics-ca
 
       - name: Validate dashboard JSON
         run: |
@@ -38,8 +40,10 @@ jobs:
       - name: Install promtool
         run: |
           PROM_VERSION=3.5.0
-          curl -fsSL "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/prometheus-${PROM_VERSION}.linux-amd64.tar.gz" \
-            | tar xz --strip-components=1 -C /usr/local/bin "prometheus-${PROM_VERSION}.linux-amd64/promtool"
+          PROM_SHA256=e811827af26d822afb09a4f28314f61b618b12cff5369835a67f674d8b46f39a  # prometheus-${PROM_VERSION}.linux-amd64.tar.gz, from the release sha256sums.txt
+          curl -fsSLo "$RUNNER_TEMP/prometheus.tar.gz" "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/prometheus-${PROM_VERSION}.linux-amd64.tar.gz"
+          echo "${PROM_SHA256}  $RUNNER_TEMP/prometheus.tar.gz" | sha256sum -c -
+          sudo tar xzf "$RUNNER_TEMP/prometheus.tar.gz" --strip-components=1 -C /usr/local/bin "prometheus-${PROM_VERSION}.linux-amd64/promtool"
           promtool --version
 
       - name: Check alert rules with promtool
@@ -60,14 +64,18 @@ jobs:
 
       - name: Install kubeconform
         run: |
-          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz -C /usr/local/bin kubeconform
+          KC_VERSION=v0.6.7
+          KC_SHA256=95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73  # kubeconform-linux-amd64.tar.gz, from the release CHECKSUMS file
+          curl -fsSLo "$RUNNER_TEMP/kubeconform.tar.gz" "https://github.com/yannh/kubeconform/releases/download/${KC_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KC_SHA256}  $RUNNER_TEMP/kubeconform.tar.gz" | sha256sum -c -
+          sudo tar xzf "$RUNNER_TEMP/kubeconform.tar.gz" -C /usr/local/bin kubeconform
 
       - name: Validate rendered manifests
         run: |
-          for extra in "" "--set serviceMonitor.enabled=true --set metrics.secure=false --set replicaCount=2" "--set grafanaDashboard.enabled=true --set prometheusRule.enabled=true --set prometheusRule.labels.release=kps"; do
+          for extra in "" "-f charts/tidewatch/ci/verified-metrics-tls-values.yaml" "--set serviceMonitor.enabled=true --set metrics.existingCertSecret=metrics-cert --set serviceMonitor.tlsCA.configMapName=metrics-ca" "--set serviceMonitor.enabled=true --set metrics.secure=false --set replicaCount=2" "--set grafanaDashboard.enabled=true --set prometheusRule.enabled=true --set prometheusRule.labels.release=kps"; do
             helm template tidewatch charts/tidewatch -n tidewatch-system $extra | kubeconform -strict -summary -ignore-missing-schemas \
               -schema-location default \
-              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/d2e317b7e8745be8edec578f8fab731be1a4a345/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
           done
 
   install:

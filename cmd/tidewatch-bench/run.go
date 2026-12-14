@@ -149,6 +149,10 @@ func (rc *runConfig) provider() (llm.Provider, error) {
 			return nil, fmt.Errorf("%s is not a local server and may be a paid API: pass --price-in and --price-out "+
 				"(USD per million tokens) so the spend cap can count cost, and --max-usd", u.Hostname())
 		}
+		if host, bad := llm.SendsKeyInCleartext(rc.BaseURL, rc.key != ""); bad {
+			fmt.Fprintf(os.Stderr, "WARNING: --base-url uses plain http to %s and %s is set; the key is sent unencrypted. "+
+				"Use https, or a loopback address for a local server\n", host, openaiKeyEnv)
+		}
 		return openai.New(rc.key, rc.Model, openai.WithBaseURL(rc.BaseURL)), nil
 	}
 	return nil, fmt.Errorf("--provider %q: want anthropic, openai or scripted", rc.Provider)
