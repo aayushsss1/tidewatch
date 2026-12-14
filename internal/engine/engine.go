@@ -2,14 +2,13 @@
 package engine
 
 import (
-	"cmp"
 	"context"
-	"maps"
+	"errors"
 	"math"
-	"slices"
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,6 +35,16 @@ const (
 	reasonNotSelected        = "not_selected"
 	seasonalNaiveName        = "seasonal-naive"
 	defaultPromTimeout       = 10 * time.Second
+	// maxPromTimeout caps a policy's per-request Prometheus timeout whatever the
+	// CRD said (older objects, other API clients). It matches the CRD's CEL rule.
+	maxPromTimeout = 30 * time.Second
+	// defaultPhase1Deadline bounds how long one Step waits for Prometheus data.
+	defaultPhase1Deadline = 30 * time.Second
+	reasonURLNotAllowed   = v1.ReasonPrometheusURLNotAllowed
+	// msgPrometheusFailed is the only Prometheus failure text that reaches status:
+	// client errors can carry upstream response bodies, so they go to the log.
+	msgPrometheusFailed = "Prometheus query failed; see operator logs"
+	msgURLNotAllowed    = "spec.prometheus.url is not allowed by the operator's --allowed-prometheus-urls"
 )
 
 // Options configures an Engine. Zero values select the documented defaults.
@@ -50,6 +59,14 @@ type Options struct {
 	Overrides          *overrides.Store     // nil disables overrides: the engine behaves as in M1
 	APIReader          client.Reader        // uncached reader for ops-note ConfigMaps; nil skips them
 	Triggers           TriggerSink          // nil disables trigger detection entirely
+	// AllowCrossNamespace is --allow-cross-namespace-policies: when false a policy
+	// may act only on workloads in its own namespace.
+	AllowCrossNamespace bool
+	// AllowedPrometheusURLs restricts policy Prometheus URLs; nil allows any.
+	AllowedPrometheusURLs *prom.Allowlist
+	// Phase1Deadline bounds how long a Step waits for Prometheus data before
+	// skipping the workloads still waiting. Default 30s.
+	Phase1Deadline time.Duration
 }
 
 type promEntry struct {
@@ -87,6 +104,9 @@ func New(c client.Client, opts Options) *Engine {
 	}
 	if opts.DefaultTimeToReady <= 0 {
 		opts.DefaultTimeToReady = 60 * time.Second
+	}
+	if opts.Phase1Deadline <= 0 {
+		opts.Phase1Deadline = defaultPhase1Deadline
 	}
 	if opts.Clock == nil {
 		opts.Clock = clock.RealClock{}
@@ -140,33 +160,68 @@ func (e *Engine) Step(ctx context.Context) {
 	e.prune(&list)
 	e.syncOverrides(&list)
 
+	// Phase 1 runs one worker pool per policy, all under one deadline, and a
+	// policy's phase 2 starts as soon as its own phase 1 is done. A policy whose
+	// Prometheus is slow or unreachable therefore delays only itself, and only
+	// until the deadline.
+	groups := map[v1.PolicyRef][]int{}
+	for i := range list.Items {
+		ref := list.Items[i].Spec.PolicyRef
+		groups[ref] = append(groups[ref], i)
+	}
+	p1ctx, cancel := context.WithTimeout(ctx, e.opts.Phase1Deadline)
+	defer cancel()
 	results := make([]*item, len(list.Items))
+	finished := make(chan v1.PolicyRef, len(groups))
+	for ref, idxs := range groups {
+		go func() {
+			e.phase1(p1ctx, &list, idxs, results)
+			finished <- ref
+		}()
+	}
+	for range groups {
+		ref := <-finished
+		var items []*item
+		for _, i := range groups[ref] {
+			if results[i] != nil {
+				items = append(items, results[i])
+			}
+		}
+		e.phase2(ctx, items, e.knownReplicas(&list)[ref])
+	}
+}
+
+// phase1 prepares the workloads at idxs (all of one policy) with up to
+// Workers goroutines. Workloads not started when ctx ends are skipped for this
+// Step; they stay due and are retried on the next tick.
+func (e *Engine) phase1(ctx context.Context, list *v1.TideWorkloadList, idxs []int, results []*item) {
 	jobs := make(chan int)
 	var wg sync.WaitGroup
-	for range min(e.opts.Workers, max(len(list.Items), 1)) {
+	for range min(e.opts.Workers, len(idxs)) {
 		wg.Go(func() {
 			for i := range jobs {
 				results[i] = e.prepare(ctx, &list.Items[i])
 			}
 		})
 	}
-	for i := range list.Items {
-		jobs <- i
+	skipped := 0
+feed:
+	for n, i := range idxs {
+		select {
+		case jobs <- i:
+		case <-ctx.Done():
+			for _, j := range idxs[n:] {
+				phase1SkippedTotal.WithLabelValues(list.Items[j].Namespace, list.Items[j].Name).Inc()
+			}
+			skipped = len(idxs) - n
+			break feed
+		}
 	}
 	close(jobs)
 	wg.Wait()
-
-	byPolicy := map[v1.PolicyRef][]*item{}
-	for _, it := range results {
-		if it != nil {
-			byPolicy[it.policyRef()] = append(byPolicy[it.policyRef()], it)
-		}
-	}
-	known := e.knownReplicas(&list)
-	for _, ref := range slices.SortedFunc(maps.Keys(byPolicy), func(a, b v1.PolicyRef) int {
-		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
-	}) {
-		e.phase2(ctx, byPolicy[ref], known[ref])
+	if skipped > 0 && ctx.Err() != nil {
+		logf.Log.WithName("engine").Info("Skipped workloads still waiting for Prometheus when the step deadline passed",
+			"policy", list.Items[idxs[0]].Spec.PolicyRef, "skipped", skipped)
 	}
 }
 
@@ -239,9 +294,13 @@ func (e *Engine) knownReplicas(list *v1.TideWorkloadList) map[v1.PolicyRef]map[t
 }
 
 func (e *Engine) querier(url string, timeout time.Duration) (*promEntry, error) {
+	if err := e.opts.AllowedPrometheusURLs.Check(url); err != nil {
+		return nil, err
+	}
 	if timeout <= 0 {
 		timeout = defaultPromTimeout
 	}
+	timeout = min(timeout, maxPromTimeout)
 	key := url + "|" + timeout.String()
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -334,16 +393,16 @@ func (e *Engine) prepare(ctx context.Context, tw *v1.TideWorkload) *item {
 	}
 	pe, err := e.querier(pol.Spec.Prometheus.URL, pol.Spec.Prometheus.Timeout.Duration)
 	if err != nil {
-		e.unavailable(it, reasonMetricsUnavailable, err.Error())
+		e.promUnavailable(it, log, err)
 		return it
 	}
 	if err := pe.q.Ready(ctx); err != nil {
-		e.unavailable(it, reasonMetricsUnavailable, err.Error())
+		e.promUnavailable(it, log, err)
 		return it
 	}
 	series, gaps, err := pe.col.Update(ctx, string(tw.UID), cfg.Query, history, step, it.now)
 	if err != nil {
-		e.unavailable(it, reasonMetricsUnavailable, err.Error())
+		e.promUnavailable(it, log, err)
 		return it
 	}
 	series, _ = series.FillGaps(2)
@@ -458,6 +517,18 @@ func (e *Engine) unavailable(it *item, reason, msg string) {
 		Desired: it.scale.Replicas, Final: it.scale.Replicas,
 		Verdict: v1.VerdictHeld, Reasons: []string{reason},
 	}
+}
+
+// promUnavailable records a Prometheus failure. The detailed error may quote
+// upstream response bodies, so it goes to the operator log; status gets a
+// fixed message (or the allowlist reason when the URL was refused).
+func (e *Engine) promUnavailable(it *item, log logr.Logger, err error) {
+	if errors.Is(err, prom.ErrURLNotAllowed) {
+		e.unavailable(it, reasonURLNotAllowed, msgURLNotAllowed)
+		return
+	}
+	log.Error(err, "Prometheus unavailable")
+	e.unavailable(it, reasonMetricsUnavailable, msgPrometheusFailed)
 }
 
 // held records a held decision without touching the Forecasting condition.

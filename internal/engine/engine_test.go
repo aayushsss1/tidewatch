@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -19,6 +21,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	clocktesting "k8s.io/utils/clock/testing"
@@ -139,6 +142,63 @@ func gaugeFor(name, wl string) float64 {
 		}
 	}
 	return -1
+}
+
+// blockedQuerier never answers until its context ends, like a blackholed Prometheus.
+type blockedQuerier struct{}
+
+func (blockedQuerier) Ready(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+func (blockedQuerier) RangeSeries(ctx context.Context, _ string, _, _ time.Time, _ time.Duration) (forecast.Series, error) {
+	<-ctx.Done()
+	return forecast.Series{}, ctx.Err()
+}
+
+// timedScale records, per workload, how long after born its first Set came.
+type timedScale struct {
+	workload.ScaleClient
+	mu    sync.Mutex
+	born  time.Time
+	first map[string]time.Duration
+}
+
+func (s *timedScale) Set(ctx context.Context, t workload.Target, n int32) error {
+	s.mu.Lock()
+	if s.first == nil {
+		s.first = map[string]time.Duration{}
+	}
+	if _, ok := s.first[t.Ref.Name]; !ok {
+		s.first[t.Ref.Name] = time.Since(s.born)
+	}
+	s.mu.Unlock()
+	return s.ScaleClient.Set(ctx, t, n)
+}
+
+func (s *timedScale) firstSet(name string) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d, ok := s.first[name]; ok {
+		return d
+	}
+	return time.Hour
+}
+
+// counterFor reads a per-workload counter, or 0 when the series is absent.
+func counterFor(name, wl string) float64 {
+	mfs, err := ctrlmetrics.Registry.Gather()
+	Expect(err).NotTo(HaveOccurred())
+	for _, mf := range mfs {
+		if mf.GetName() != name {
+			continue
+		}
+		for _, m := range mf.GetMetric() {
+			for _, l := range m.GetLabel() {
+				if l.GetName() == wlLabels[1] && l.GetValue() == wl {
+					return m.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return 0
 }
 
 // sink captures submitted triggers.
@@ -278,6 +338,170 @@ var _ = Describe("Engine", func() {
 		Expect(meta.IsStatusConditionTrue(st.Conditions, v1.CondForecasting)).To(BeTrue())
 		Expect(st.ForecastPeak).NotTo(BeEmpty())
 		Expect(st.Forecasts).NotTo(BeEmpty())
+	})
+
+	Context("namespace scope", func() {
+		It("selects a foreign namespace only when cross-namespace policies are allowed", func() {
+			obj := &unstructured.Unstructured{}
+			t := workload.Target{Namespace: "other", Object: obj}
+			policy := &v1.TidePolicy{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: "p"}}
+			policy.Spec.Selector.Namespaces = []string{"other"}
+
+			Expect(New(k8sClient, Options{}).stillSelected(ctx, policy, t)).To(BeFalse())
+			allow := New(k8sClient, Options{AllowCrossNamespace: true})
+			Expect(allow.stillSelected(ctx, policy, t)).To(BeTrue())
+
+			own := workload.Target{Namespace: testNS, Object: obj}
+			policy.Spec.Selector.Namespaces = nil
+			Expect(New(k8sClient, Options{}).stillSelected(ctx, policy, own)).To(BeTrue())
+		})
+
+		It("holds a TideWorkload whose policy is in another namespace and leaves its replicas alone", func() {
+			newPolicy(v1.ModeActive, nil)
+			newWorkload("foreign", 2)
+			p := &v1.TidePolicy{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: testNS, Name: pol}, p)).To(Succeed())
+			tw := &v1.TideWorkload{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: testNS, Name: "foreign"}, tw)).To(Succeed())
+			// The TideWorkload claims a policy in another namespace that selects it.
+			tw.Spec.PolicyRef = v1.PolicyRef{Namespace: "kube-public", Name: pol}
+			Expect(k8sClient.Update(ctx, tw)).To(Succeed())
+			other := p.DeepCopy()
+			other.ObjectMeta = metav1.ObjectMeta{Namespace: "kube-public", Name: pol}
+			other.Spec.Selector.Namespaces = []string{testNS}
+			Expect(k8sClient.Create(ctx, other)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, other) })
+
+			eng.Step(ctx)
+			Expect(replicasOf("foreign")).To(Equal(int32(2)))
+
+			allow := New(k8sClient, Options{
+				Clock: clk, DefaultTimeToReady: 5 * time.Minute, AllowCrossNamespace: true,
+				PromFactory: func(string, time.Duration) (prom.Querier, error) { return q, nil },
+			})
+			allow.Step(ctx)
+			Expect(replicasOf("foreign")).To(BeNumerically(">", 2))
+		})
+	})
+
+	Context("Prometheus bounds", func() {
+		It("clamps a request timeout to 30s whatever the policy says", func() {
+			var got time.Duration
+			e := New(k8sClient, Options{PromFactory: func(_ string, d time.Duration) (prom.Querier, error) {
+				got = d
+				return q, nil
+			}})
+			_, err := e.querier("http://fake", time.Hour)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal(30 * time.Second))
+		})
+
+		It("keeps enforcing other policies while one policy's Prometheus never answers", func() {
+			newPolicy(v1.ModeActive, nil)
+			newWorkload("fast", 2)
+
+			slowPol := pol + "-slow"
+			slow := &v1.TidePolicy{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: testNS, Name: pol}, slow)).To(Succeed())
+			slow.ObjectMeta = metav1.ObjectMeta{Namespace: testNS, Name: slowPol}
+			slow.Spec.Prometheus.URL = "http://blackhole"
+			Expect(k8sClient.Create(ctx, slow)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, slow) })
+			pol = slowPol // newWorkload attaches TideWorkloads to the current policy
+			newWorkload("stuck", 2)
+			pol = slowPol[:len(slowPol)-len("-slow")]
+
+			scale := &timedScale{ScaleClient: workload.NewScaleClient(k8sClient)}
+			const deadline = 3 * time.Second
+			e := New(k8sClient, Options{
+				Clock: clk, DefaultTimeToReady: 5 * time.Minute, Scale: scale, Phase1Deadline: deadline, Workers: 1,
+				PromFactory: func(url string, _ time.Duration) (prom.Querier, error) {
+					if url == "http://blackhole" {
+						return blockedQuerier{}, nil
+					}
+					return q, nil
+				},
+			})
+			start := time.Now()
+			scale.born = start
+			e.Step(ctx)
+			total := time.Since(start)
+
+			Expect(replicasOf("fast")).To(BeNumerically(">", 2))
+			Expect(scale.firstSet("fast")).To(BeNumerically("<", deadline/2), "fast policy was enforced late")
+			Expect(total).To(BeNumerically(">=", deadline-time.Second)) // the stuck policy only costs itself
+			Expect(replicasOf("stuck")).To(Equal(int32(2)))
+			c := meta.FindStatusCondition(statusOf("stuck").Conditions, v1.CondForecasting)
+			Expect(c).NotTo(BeNil())
+			Expect(c.Reason).To(Equal(reasonMetricsUnavailable))
+			Expect(c.Message).To(Equal(msgPrometheusFailed))
+		})
+
+		It("skips workloads still queued when the step deadline passes", func() {
+			newPolicy(v1.ModeActive, nil)
+			newWorkload("q1", 2)
+			newWorkload("q2", 2)
+			e := New(k8sClient, Options{
+				Clock: clk, Phase1Deadline: 500 * time.Millisecond, Workers: 1,
+				PromFactory: func(string, time.Duration) (prom.Querier, error) { return blockedQuerier{}, nil },
+			})
+			e.Step(ctx)
+			Expect(replicasOf("q1")).To(Equal(int32(2)))
+			Expect(replicasOf("q2")).To(Equal(int32(2)))
+			Expect(counterFor("tidewatch_phase1_skipped_total", "q1") + counterFor("tidewatch_phase1_skipped_total", "q2")).
+				To(BeNumerically(">=", 1))
+		})
+	})
+
+	Context("Prometheus URL allowlist", func() {
+		var hits atomic.Int32
+		var srv *httptest.Server
+
+		BeforeEach(func() {
+			hits.Store(0)
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				http.Error(w, "SECRET-UPSTREAM-BODY", http.StatusInternalServerError)
+			}))
+			DeferCleanup(srv.Close)
+		})
+		setURL := func(url string) {
+			p := &v1.TidePolicy{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: testNS, Name: pol}, p)).To(Succeed())
+			p.Spec.Prometheus.URL = url
+			Expect(k8sClient.Update(ctx, p)).To(Succeed())
+		}
+
+		It("makes no request for a disallowed URL and reports why", func() {
+			newPolicy(v1.ModeActive, nil)
+			newWorkload("blocked", 2)
+			setURL(srv.URL)
+			allow, err := prom.ParseAllowlist("http://prometheus.monitoring.svc:9090")
+			Expect(err).NotTo(HaveOccurred())
+			New(k8sClient, Options{Clock: clk, AllowedPrometheusURLs: allow}).Step(ctx)
+
+			Expect(hits.Load()).To(BeZero())
+			c := meta.FindStatusCondition(statusOf("blocked").Conditions, v1.CondForecasting)
+			Expect(c).NotTo(BeNil())
+			Expect(c.Reason).To(Equal(v1.ReasonPrometheusURLNotAllowed))
+			Expect(replicasOf("blocked")).To(Equal(int32(2)))
+		})
+
+		It("keeps upstream error text out of status for an allowed URL", func() {
+			newPolicy(v1.ModeActive, nil)
+			newWorkload("allowed", 2)
+			setURL(srv.URL)
+			allow, err := prom.ParseAllowlist(srv.URL)
+			Expect(err).NotTo(HaveOccurred())
+			New(k8sClient, Options{Clock: clk, AllowedPrometheusURLs: allow}).Step(ctx)
+
+			Expect(hits.Load()).To(BeNumerically(">", 0))
+			c := meta.FindStatusCondition(statusOf("allowed").Conditions, v1.CondForecasting)
+			Expect(c).NotTo(BeNil())
+			Expect(c.Reason).To(Equal(reasonMetricsUnavailable))
+			Expect(c.Message).To(Equal(msgPrometheusFailed))
+			Expect(c.Message).NotTo(ContainSubstring("SECRET"))
+		})
 	})
 
 	Context("trigger detection", func() {

@@ -54,6 +54,7 @@ import (
 	"github.com/aayushsss1/tidewatch/pkg/llm"
 	"github.com/aayushsss1/tidewatch/pkg/llm/anthropic"
 	"github.com/aayushsss1/tidewatch/pkg/llm/openai"
+	"github.com/aayushsss1/tidewatch/pkg/prom"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -178,6 +179,8 @@ func main() {
 	var defaultTimeToReady time.Duration
 	var llmProvider, llmModel, llmBaseURL, slackWebhookSecret string
 	var agentWorkers, tokenBudgetPerHour int
+	var allowCrossNamespace bool
+	var allowedPromURLs string
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -213,6 +216,12 @@ func main() {
 	flag.IntVar(&tokenBudgetPerHour, "agent-token-budget-per-hour", 200000, "LLM tokens the agent may spend per hour.")
 	flag.StringVar(&slackWebhookSecret, "slack-webhook-secret", "",
 		"Name of the Secret in the operator namespace whose '"+webhookSecretKey+"' key holds a Slack webhook URL.")
+	flag.BoolVar(&allowCrossNamespace, "allow-cross-namespace-policies", false,
+		"Let a TidePolicy select workloads outside its own namespace. Off by default: anyone who can create a "+
+			"TidePolicy could otherwise scale workloads in any namespace.")
+	flag.StringVar(&allowedPromURLs, "allowed-prometheus-urls", "",
+		"Comma-separated Prometheus URLs policies may use (scheme, host:port and path prefix are matched). "+
+			"Empty allows any URL, which lets a policy author make the operator send requests anywhere it can reach.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -220,6 +229,19 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+
+	allowlist, err := prom.ParseAllowlist(allowedPromURLs)
+	if err != nil {
+		setupLog.Error(err, "Invalid --allowed-prometheus-urls")
+		os.Exit(1)
+	}
+	if allowlist.Len() == 0 {
+		setupLog.Info("--allowed-prometheus-urls is empty: any spec.prometheus.url is accepted; " +
+			"set it to the Prometheus URLs you trust")
+	}
+	if allowCrossNamespace {
+		setupLog.Info("Cross-namespace policies are allowed: a TidePolicy can scale workloads in any namespace")
+	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -319,9 +341,12 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.TidePolicyReconciler{
-		Client:       mgr.GetClient(),
-		Scheme:       mgr.GetScheme(),
-		ScaleSupport: workload.NewDiscoveryScaleSupport(dc),
+		Client:                mgr.GetClient(),
+		Scheme:                mgr.GetScheme(),
+		ScaleSupport:          workload.NewDiscoveryScaleSupport(dc),
+		AllowCrossNamespace:   allowCrossNamespace,
+		AllowedPrometheusURLs: allowlist,
+		Recorder:              mgr.GetEventRecorderFor("tidewatch"), //nolint:staticcheck,lll // classic recorder API
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "tidepolicy")
 		os.Exit(1)
@@ -335,6 +360,9 @@ func main() {
 		Overrides:          store,
 		APIReader:          mgr.GetAPIReader(),
 		Triggers:           sink,
+
+		AllowCrossNamespace:   allowCrossNamespace,
+		AllowedPrometheusURLs: allowlist,
 	})
 	if err := mgr.Add(eng); err != nil {
 		setupLog.Error(err, "Failed to add engine")
@@ -345,8 +373,9 @@ func main() {
 	runner := agent.NewRunner(mgr.GetClient(), mgr.GetAPIReader(), eng, store, recorder,
 		agent.RunnerOptions{
 			Workers: agentWorkers, TokenBudgetPerHour: tokenBudgetPerHour,
-			Provider:   newProvider(llmProvider, llmModel, llmBaseURL),
-			WebhookURL: webhookURL(mgr.GetAPIReader(), slackWebhookSecret),
+			Provider:              newProvider(llmProvider, llmModel, llmBaseURL),
+			AllowedPrometheusURLs: allowlist,
+			WebhookURL:            webhookURL(mgr.GetAPIReader(), slackWebhookSecret),
 		})
 	sink.r.Store(runner)
 	if err := mgr.Add(runner); err != nil {

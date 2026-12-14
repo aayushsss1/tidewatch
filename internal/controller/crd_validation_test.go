@@ -103,6 +103,17 @@ var _ = Describe("CRD validation", func() {
 		Expect(err.Error()).To(ContainSubstring("kinds"))
 		Expect(err.Error()).To(ContainSubstring("should have at least 1 items"))
 	})
+	It("rejects a Prometheus timeout above 30s and accepts 30s", func() {
+		p := minimalPolicy("long-timeout")
+		p.Spec.Prometheus.Timeout = metav1.Duration{Duration: time.Hour}
+		err := k8sClient.Create(ctx, p)
+		Expect(apierrors.IsInvalid(err)).To(BeTrue(), "got: %v", err)
+		Expect(err.Error()).To(ContainSubstring("timeout must be at most 30s"))
+
+		ok := minimalPolicy("max-timeout")
+		ok.Spec.Prometheus.Timeout = metav1.Duration{Duration: 30 * time.Second}
+		Expect(k8sClient.Create(ctx, ok)).To(Succeed())
+	})
 	It("rejects mode outside the enum", func() {
 		p := minimalPolicy("bad-mode")
 		p.Spec.Mode = "Yolo"

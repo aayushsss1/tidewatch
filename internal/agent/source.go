@@ -57,6 +57,7 @@ type source struct {
 	corr     *Correlator
 	episodes EpisodeFinder
 	factory  PromFactory
+	allow    *prom.Allowlist // nil allows every URL
 	pol      *v1.TidePolicy
 	members  map[tools.WorkloadRef]*Member
 	now      func() time.Time
@@ -435,6 +436,9 @@ func (s *source) querier() (prom.Querier, error) {
 	s.qmu.Lock()
 	defer s.qmu.Unlock()
 	if s.q == nil {
+		if err := s.allow.Check(s.pol.Spec.Prometheus.URL); err != nil {
+			return nil, err
+		}
 		q, err := s.factory(s.pol.Spec.Prometheus.URL, queryTimeout)
 		if err != nil {
 			return nil, err

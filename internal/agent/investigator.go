@@ -97,6 +97,8 @@ type Investigator struct {
 	Reader      client.Reader // uncached reader for events/rollouts/notes; defaults to Client
 	Correlator  *Correlator
 	PromFactory PromFactory // defaults to prom.New
+	// AllowedPrometheusURLs restricts the policy URLs query_metrics may contact; nil allows any.
+	AllowedPrometheusURLs *prom.Allowlist
 	// Observer, when set, is called once per investigation that reaches the model
 	// and returns that investigation's llm.Limits.Observer. Nil means no overhead.
 	Observer func(incidentID string) func(llm.Turn)
@@ -396,7 +398,7 @@ func (iv *Investigator) source(pol *v1.TidePolicy, inc *Incident) *source {
 	}
 	return &source{
 		eng: iv.Engine, store: iv.Store, rd: rd, corr: iv.Correlator, episodes: iv.Episodes,
-		factory: f, pol: pol, members: members, now: iv.clock().Now,
+		factory: f, allow: iv.AllowedPrometheusURLs, pol: pol, members: members, now: iv.clock().Now,
 	}
 }
 
