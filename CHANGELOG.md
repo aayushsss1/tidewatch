@@ -28,6 +28,15 @@ All notable changes to Tidewatch are documented here. The format follows
 - A slow or unreachable Prometheus now delays only its own policy: each policy's reads run under a 30s deadline, a tick waits at most 2s for the policies it started, and a policy still running is skipped by later ticks (counted in `tidewatch_phase1_skipped_total`). `--workers` is now shared across policies.
 - New operator flag `--allowed-prometheus-urls` (chart value `operator.allowedPrometheusURLs`) restricts the Prometheus URLs policies may use, by scheme, host:port and path prefix, including every redirect hop. A refused URL makes no request and is reported with reason `PrometheusURLNotAllowed`. Empty keeps today's behaviour (any URL), the operator logs a recommendation to set it, and the chart notes warn about it.
 - Prometheus client errors (which can include response bodies) no longer appear in TideWorkload or TidePolicy status; status says "Prometheus query failed; see operator logs" and the detail goes to the operator log, at error level at most once a minute per policy.
+- Container base images (builder and distroless) are pinned by multi-arch digest, as is the devcontainer image.
+- CI and script downloads are pinned and verified: Helm version in the release workflow, SHA-256 checks for promtool and kubeconform, pinned kube-prometheus-stack chart in `hack/demo.sh`, and pinned, checksummed kind, kubebuilder and kubectl in the devcontainer.
+- Python dependencies for the benchmark report and the docs build are locked with hashes (`requirements.in` compiled to `requirements.txt`) and installed with `--require-hashes`.
+- The operator and `tidewatch-bench` warn at startup when an API key is configured and the LLM base URL is plain `http` to a non-loopback host.
+- Chart: verified TLS for metrics scraping via `metrics.certManager.enabled` or `serviceMonitor.tlsCA.*` (the default still skips verification); trade-off documented.
+- Docs: the data sent to the LLM provider now lists event messages, ConfigMap notes and full image references.
+- Approver identity is verified: a `ValidatingAdmissionPolicy` (Helm values `approvals.enforceIdentity`, default true, and `approvals.forceRender`; also `config/admission`) rejects a `tidewatch.dev/approve` or `tidewatch.dev/reject` annotation unless the text after its first `@` is the caller's Kubernetes username. The minimum supported Kubernetes version is now 1.30. `kubectl tidewatch approve|reject` now uses the caller's username from a `SelfSubjectReview` instead of `$USER`. The engine ignores approver names over 253 bytes and strips control and format characters.
+- The Slack webhook URL is trimmed and validated (https, host present) at startup, and is no longer written to logs when building the request fails.
+- Go toolchain pinned to go1.26.12 (go.mod `toolchain` line) so release binaries get the patched standard library; golang.org/x/net, google.golang.org/grpc, OpenTelemetry and prometheus/prometheus bumped to fixed versions.
 
 ### Changed
 
@@ -42,18 +51,6 @@ All notable changes to Tidewatch are documented here. The format follows
 - `tidewatch_override_active`, `_override_replicas`, `_override_expiry_timestamp_seconds` and `tidewatch_agent_pending_approvals` are refreshed every tick, also while Prometheus is unreachable. `tidewatch_observed_load` and `tidewatch_capacity_ratio` are removed when there is no reading instead of keeping their last value.
 - With the NoMemory ablation the `episodeRefs` field of a proposal is ignored.
 - Documentation: `maxTotalReplicas` is a per-policy budget, only investigator skips emit `InvestigationSkipped` Events, the operator Deployment name in the log command, and the pre-release chart install now overrides the image.
-
-### Security
-
-- Container base images (builder and distroless) are pinned by multi-arch digest, as is the devcontainer image.
-- CI and script downloads are pinned and verified: Helm version in the release workflow, SHA-256 checks for promtool and kubeconform, pinned kube-prometheus-stack chart in `hack/demo.sh`, and pinned, checksummed kind, kubebuilder and kubectl in the devcontainer.
-- Python dependencies for the benchmark report and the docs build are locked with hashes (`requirements.in` compiled to `requirements.txt`) and installed with `--require-hashes`.
-- The operator and `tidewatch-bench` warn at startup when an API key is configured and the LLM base URL is plain `http` to a non-loopback host.
-- Chart: verified TLS for metrics scraping via `metrics.certManager.enabled` or `serviceMonitor.tlsCA.*` (the default still skips verification); trade-off documented.
-- Docs: the data sent to the LLM provider now lists event messages, ConfigMap notes and full image references.
-- Approver identity is verified: a `ValidatingAdmissionPolicy` (Helm values `approvals.enforceIdentity`, default true, and `approvals.forceRender`; also `config/admission`) rejects a `tidewatch.dev/approve` or `tidewatch.dev/reject` annotation unless the text after its first `@` is the caller's Kubernetes username. The minimum supported Kubernetes version is now 1.30. `kubectl tidewatch approve|reject` now uses the caller's username from a `SelfSubjectReview` instead of `$USER`. The engine ignores approver names over 253 bytes and strips control and format characters.
-- The Slack webhook URL is trimmed and validated (https, host present) at startup, and is no longer written to logs when building the request fails.
-- Go toolchain pinned to go1.26.12 (go.mod `toolchain` line) so release binaries get the patched standard library; golang.org/x/net, google.golang.org/grpc, OpenTelemetry and prometheus/prometheus bumped to fixed versions.
 
 ## [0.1.0]
 

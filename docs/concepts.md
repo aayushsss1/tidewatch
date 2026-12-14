@@ -93,6 +93,6 @@ Anyone who can create a `TidePolicy` can make the operator act with its own perm
 
 **Bounded Prometheus calls.** `spec.prometheus.timeout` is capped at 30s, and a response larger than 16 MiB is rejected, so one policy cannot hold the engine's workers or exhaust its memory. One slow policy delays only itself: each policy's Prometheus reads run under a 30s deadline, a tick waits at most 2s for the policies it started, and a policy still running is skipped by later ticks until it finishes (`tidewatch_phase1_skipped_total` counts the skipped workloads). `--workers` is shared by all policies, each getting an equal share and at least one.
 
-See also [approver identity](agent.md) for who may approve agent overrides, and [metrics TLS](observability.md) for protecting the metrics endpoint.
+See also [approver identity](agent.md#approving) for who may approve agent overrides, and [metrics TLS](observability.md#scrape-tls) for protecting the metrics endpoint.
 
 Also add a Kubernetes `NetworkPolicy` that limits the operator pod's egress to the Prometheus servers, the Kubernetes API and, if the agent is on, the LLM provider and Slack. The allowlist is checked inside the operator; a `NetworkPolicy` enforces the same limit from the network.
