@@ -48,7 +48,9 @@ const (
 )
 
 const (
+	appKey   = "app"
 	testNS   = "default"
+	otherNS  = "kube-public"
 	testStep = time.Minute
 	season   = time.Hour
 )
@@ -153,35 +155,6 @@ func (blockedQuerier) RangeSeries(ctx context.Context, _ string, _, _ time.Time,
 	return forecast.Series{}, ctx.Err()
 }
 
-// timedScale records, per workload, how long after born its first Set came.
-type timedScale struct {
-	workload.ScaleClient
-	mu    sync.Mutex
-	born  time.Time
-	first map[string]time.Duration
-}
-
-func (s *timedScale) Set(ctx context.Context, t workload.Target, n int32) error {
-	s.mu.Lock()
-	if s.first == nil {
-		s.first = map[string]time.Duration{}
-	}
-	if _, ok := s.first[t.Ref.Name]; !ok {
-		s.first[t.Ref.Name] = time.Since(s.born)
-	}
-	s.mu.Unlock()
-	return s.ScaleClient.Set(ctx, t, n)
-}
-
-func (s *timedScale) firstSet(name string) time.Duration {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if d, ok := s.first[name]; ok {
-		return d
-	}
-	return time.Hour
-}
-
 // counterFor reads a per-workload counter, or 0 when the series is absent.
 func counterFor(name, wl string) float64 {
 	mfs, err := ctrlmetrics.Registry.Gather()
@@ -260,7 +233,7 @@ var _ = Describe("Engine", func() {
 	}
 
 	newWorkloadInit := func(name string, replicas int32, initialized bool) {
-		labels := map[string]string{"app": name}
+		labels := map[string]string{appKey: name}
 		d := &appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: name},
 			Spec: appsv1.DeploymentSpec{
@@ -274,7 +247,7 @@ var _ = Describe("Engine", func() {
 		}
 		Expect(k8sClient.Create(ctx, d)).To(Succeed())
 		tw := &v1.TideWorkload{
-			ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: name},
+			ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: name, Labels: map[string]string{v1.LabelPolicy: testNS + "." + pol}},
 			Spec: v1.TideWorkloadSpec{
 				PolicyRef: v1.PolicyRef{Namespace: testNS, Name: pol},
 				TargetRef: v1.TargetRef{APIVersion: appsAPI, Kind: deployKind, Name: name},
@@ -364,10 +337,10 @@ var _ = Describe("Engine", func() {
 			tw := &v1.TideWorkload{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: testNS, Name: "foreign"}, tw)).To(Succeed())
 			// The TideWorkload claims a policy in another namespace that selects it.
-			tw.Spec.PolicyRef = v1.PolicyRef{Namespace: "kube-public", Name: pol}
+			tw.Spec.PolicyRef = v1.PolicyRef{Namespace: otherNS, Name: pol}
 			Expect(k8sClient.Update(ctx, tw)).To(Succeed())
 			other := p.DeepCopy()
-			other.ObjectMeta = metav1.ObjectMeta{Namespace: "kube-public", Name: pol}
+			other.ObjectMeta = metav1.ObjectMeta{Namespace: otherNS, Name: pol}
 			other.Spec.Selector.Namespaces = []string{testNS}
 			Expect(k8sClient.Create(ctx, other)).To(Succeed())
 			DeferCleanup(func() { _ = k8sClient.Delete(ctx, other) })
@@ -384,6 +357,69 @@ var _ = Describe("Engine", func() {
 		})
 	})
 
+	Context("forged TideWorkloads", func() {
+		forge := func(namespace, name string, replicas int32, labelled bool) {
+			d := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+				Spec: appsv1.DeploymentSpec{
+					Replicas: new(replicas),
+					Selector: &metav1.LabelSelector{MatchLabels: map[string]string{appKey: name}},
+					Template: corev1.PodTemplateSpec{
+						ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{appKey: name}},
+						Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: busybox}}},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, d)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, d) })
+			tw := &v1.TideWorkload{
+				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+				Spec: v1.TideWorkloadSpec{
+					PolicyRef: v1.PolicyRef{Namespace: testNS, Name: pol},
+					TargetRef: v1.TargetRef{APIVersion: appsAPI, Kind: deployKind, Name: name},
+				},
+			}
+			if labelled {
+				tw.Labels = map[string]string{v1.LabelPolicy: testNS + "." + pol}
+			}
+			Expect(k8sClient.Create(ctx, tw)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, tw) })
+			meta.SetStatusCondition(&tw.Status.Conditions, metav1.Condition{
+				Type: v1.CondConflict, Status: metav1.ConditionFalse, Reason: "none"})
+			Expect(k8sClient.Status().Update(ctx, tw)).To(Succeed())
+		}
+
+		It("does not let them eat another policy's maxTotalReplicas budget", func() {
+			budget := int32(10)
+			newPolicy(v1.ModeActive, &budget)
+			newWorkload("victim", 2)
+			forge(otherNS, "forged-ns", 100000, true) // another namespace, claims our policy
+			eng.Step(ctx)
+
+			Expect(replicasOf("victim")).To(BeNumerically(">", 2), "the forged workloads consumed the budget")
+			d := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: otherNS, Name: "forged-ns"}, d)).To(Succeed())
+			Expect(*d.Spec.Replicas).To(Equal(int32(100000)))
+			// A TideWorkload without the controller's label never counts toward a budget.
+			forge(testNS, "forged-nolabel", 7, false)
+			var list v1.TideWorkloadList
+			Expect(k8sClient.List(ctx, &list)).To(Succeed())
+			var idxs []int
+			for i := range list.Items {
+				if list.Items[i].Spec.PolicyRef.Name == pol {
+					idxs = append(idxs, i)
+				}
+			}
+			eng.Step(ctx)
+			known := eng.knownFor(&list, v1.PolicyRef{Namespace: testNS, Name: pol}, idxs)
+			Expect(known).To(HaveLen(1), "only the controller-labelled, selected workload counts")
+			// The foreign TideWorkload is never even evaluated: no scale read, no state.
+			for uid := range eng.states {
+				Expect(eng.states[uid].namespace).NotTo(Equal(otherNS))
+			}
+		})
+	})
+
 	Context("Prometheus bounds", func() {
 		It("clamps a request timeout to 30s whatever the policy says", func() {
 			var got time.Duration
@@ -396,7 +432,7 @@ var _ = Describe("Engine", func() {
 			Expect(got).To(Equal(30 * time.Second))
 		})
 
-		It("keeps enforcing other policies while one policy's Prometheus never answers", func() {
+		It("keeps enforcing other policies on every tick while one policy's Prometheus never answers", func() {
 			newPolicy(v1.ModeActive, nil)
 			newWorkload("fast", 2)
 
@@ -407,14 +443,13 @@ var _ = Describe("Engine", func() {
 			slow.Spec.Prometheus.URL = "http://blackhole"
 			Expect(k8sClient.Create(ctx, slow)).To(Succeed())
 			DeferCleanup(func() { _ = k8sClient.Delete(ctx, slow) })
+			fastPol := pol
 			pol = slowPol // newWorkload attaches TideWorkloads to the current policy
 			newWorkload("stuck", 2)
-			pol = slowPol[:len(slowPol)-len("-slow")]
+			pol = fastPol
 
-			scale := &timedScale{ScaleClient: workload.NewScaleClient(k8sClient)}
-			const deadline = 3 * time.Second
 			e := New(k8sClient, Options{
-				Clock: clk, DefaultTimeToReady: 5 * time.Minute, Scale: scale, Phase1Deadline: deadline, Workers: 1,
+				Clock: clk, DefaultTimeToReady: 5 * time.Minute, Phase1Deadline: 2 * time.Second, StepWait: 400 * time.Millisecond,
 				PromFactory: func(url string, _ time.Duration) (prom.Querier, error) {
 					if url == "http://blackhole" {
 						return blockedQuerier{}, nil
@@ -422,16 +457,40 @@ var _ = Describe("Engine", func() {
 					return q, nil
 				},
 			})
-			start := time.Now()
-			scale.born = start
-			e.Step(ctx)
-			total := time.Since(start)
-
-			Expect(replicasOf("fast")).To(BeNumerically(">", 2))
-			Expect(scale.firstSet("fast")).To(BeNumerically("<", deadline/2), "fast policy was enforced late")
-			Expect(total).To(BeNumerically(">=", deadline-time.Second)) // the stuck policy only costs itself
+			DeferCleanup(func() { // let the blocked pass end before the objects go away
+				Eventually(func() int {
+					e.mu.Lock()
+					defer e.mu.Unlock()
+					return len(e.inflight)
+				}, 5*time.Second).Should(BeZero())
+			})
+			for tick := range 2 {
+				if tick > 0 {
+					clk.Step(testStep) // the workload is due again
+				}
+				start := time.Now()
+				e.Step(ctx)
+				Expect(time.Since(start)).To(BeNumerically("<", time.Second), "tick %d waited for the stuck policy", tick)
+				Expect(replicasOf("fast")).To(BeNumerically(">", 2), "tick %d did not enforce the fast policy", tick)
+				// Every tick evaluates the fast policy again: the newest decision carries this tick's time.
+				ds := statusOf("fast").Decisions
+				Expect(ds).NotTo(BeEmpty())
+				Expect(ds[0].Time.Time).To(BeTemporally("~", clk.Now().Truncate(testStep), time.Second), "tick %d", tick)
+			}
 			Expect(replicasOf("stuck")).To(Equal(int32(2)))
-			c := meta.FindStatusCondition(statusOf("stuck").Conditions, v1.CondForecasting)
+			Expect(counterFor("tidewatch_phase1_skipped_total", "stuck")).To(BeNumerically(">=", 1), "second tick should skip the in-flight policy")
+		})
+
+		It("ends the stuck policy's pass with a generic status once the deadline passes", func() {
+			newPolicy(v1.ModeActive, nil)
+			newWorkload("stuck2", 2)
+			e := New(k8sClient, Options{
+				Clock: clk, Phase1Deadline: 500 * time.Millisecond, StepWait: -1,
+				PromFactory: func(string, time.Duration) (prom.Querier, error) { return blockedQuerier{}, nil },
+			})
+			e.Step(ctx)
+			Expect(replicasOf("stuck2")).To(Equal(int32(2)))
+			c := meta.FindStatusCondition(statusOf("stuck2").Conditions, v1.CondForecasting)
 			Expect(c).NotTo(BeNil())
 			Expect(c.Reason).To(Equal(reasonMetricsUnavailable))
 			Expect(c.Message).To(Equal(msgPrometheusFailed))
