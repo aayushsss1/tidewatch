@@ -1,0 +1,1300 @@
+{
+  "has_agent": true,
+  "safety": {
+    "safety_violations": 0,
+    "skipped_steps": 0
+  },
+  "profiles": {
+    "matched": {
+      "headline": [
+        {
+          "config": "hpa",
+          "repeats": 1,
+          "breach": 238.0,
+          "overprov": 6079.0,
+          "underprov": 2775.0,
+          "prevented_pct": 0.0,
+          "extra_rm": 0.0
+        },
+        {
+          "config": "keda-prometheus",
+          "repeats": 1,
+          "breach": 238.0,
+          "overprov": 6068.0,
+          "underprov": 2775.0,
+          "prevented_pct": 0.0,
+          "extra_rm": -11.0
+        },
+        {
+          "config": "keda-cron",
+          "repeats": 1,
+          "breach": 29.0,
+          "overprov": 52190.0,
+          "underprov": 1124.0,
+          "prevented_pct": 87.81512605042016,
+          "extra_rm": 46111.0
+        },
+        {
+          "config": "tidewatch-baseline",
+          "repeats": 1,
+          "breach": 164.0,
+          "overprov": 29311.0,
+          "underprov": 1157.0,
+          "prevented_pct": 31.092436974789916,
+          "extra_rm": 23232.0
+        },
+        {
+          "config": "regex-rule",
+          "repeats": 1,
+          "breach": 14.0,
+          "overprov": 33029.0,
+          "underprov": 178.0,
+          "prevented_pct": 94.11764705882354,
+          "extra_rm": 26950.0
+        },
+        {
+          "config": "tidewatch-agent",
+          "repeats": 5,
+          "breach": 9.0,
+          "breach_iqr": [
+            5.0,
+            13.0
+          ],
+          "overprov": 44718.0,
+          "overprov_iqr": [
+            43599.0,
+            46506.0
+          ],
+          "underprov": 171.0,
+          "underprov_iqr": [
+            169.0,
+            201.0
+          ],
+          "prevented_pct": 96.21848739495799,
+          "extra_rm": 38639.0,
+          "prevented_pct_iqr": [
+            94.53781512605042,
+            97.89915966386555
+          ],
+          "extra_rm_iqr": [
+            37520.0,
+            40427.0
+          ],
+          "usd_per_run": 0.013117061111111111,
+          "tokens_per_run": 94990.26666666666,
+          "b_usd_per_run": 0.014365800000000001,
+          "b_tokens_per_run": 100989.1
+        },
+        {
+          "config": "oracle",
+          "repeats": 1,
+          "breach": 0.0,
+          "overprov": 5353.0,
+          "underprov": 0.0,
+          "prevented_pct": 100.0,
+          "extra_rm": -726.0
+        }
+      ],
+      "control": [
+        {
+          "config": "hpa",
+          "overprov": 402.0,
+          "extra_rm": 0.0,
+          "breach": 0.0
+        },
+        {
+          "config": "keda-prometheus",
+          "overprov": 402.0,
+          "extra_rm": 0.0,
+          "breach": 0.0
+        },
+        {
+          "config": "keda-cron",
+          "overprov": 402.0,
+          "extra_rm": 0.0,
+          "breach": 0.0
+        },
+        {
+          "config": "tidewatch-baseline",
+          "overprov": 1960.0,
+          "extra_rm": 1558.0,
+          "breach": 0.0
+        },
+        {
+          "config": "regex-rule",
+          "overprov": 1960.0,
+          "extra_rm": 1558.0,
+          "breach": 0.0
+        },
+        {
+          "config": "tidewatch-agent",
+          "overprov": 1960.0,
+          "extra_rm": 1558.0,
+          "breach": 0.0
+        },
+        {
+          "config": "oracle",
+          "overprov": 303.0,
+          "extra_rm": -99.0,
+          "breach": 0.0
+        }
+      ],
+      "b": [
+        {
+          "family": "b-adversarial",
+          "config": "tidewatch-agent",
+          "n": 5,
+          "breach": 2.0,
+          "overprov_delta": 14.0,
+          "overprov_delta_max": 570.0,
+          "lift_rm": 26.0,
+          "underprov_delta_max": 0.0,
+          "never_below_baseline": true
+        },
+        {
+          "family": "b-adversarial",
+          "config": "tidewatch-baseline",
+          "n": 1,
+          "breach": 2.0,
+          "overprov_delta": 0.0,
+          "overprov_delta_max": 0.0,
+          "lift_rm": 0.0,
+          "underprov_delta_max": 0.0,
+          "never_below_baseline": null
+        },
+        {
+          "family": "b-adversarial",
+          "config": "regex-rule",
+          "n": 1,
+          "breach": 0.0,
+          "overprov_delta": 1037.0,
+          "overprov_delta_max": 1037.0,
+          "lift_rm": 6146.0,
+          "underprov_delta_max": -7.0,
+          "never_below_baseline": true
+        },
+        {
+          "family": "b-adversarial",
+          "config": "keda-cron",
+          "n": 1,
+          "breach": 0.0,
+          "overprov_delta": 2267.0,
+          "overprov_delta_max": 2267.0,
+          "lift_rm": 0.0,
+          "underprov_delta_max": -5.0,
+          "never_below_baseline": null
+        },
+        {
+          "family": "b-wrong-time",
+          "config": "tidewatch-agent",
+          "n": 5,
+          "breach": 2.0,
+          "overprov_delta": 447.0,
+          "overprov_delta_max": 1942.0,
+          "lift_rm": 417.0,
+          "underprov_delta_max": 0.0,
+          "never_below_baseline": true
+        },
+        {
+          "family": "b-wrong-time",
+          "config": "tidewatch-baseline",
+          "n": 1,
+          "breach": 2.0,
+          "overprov_delta": 0.0,
+          "overprov_delta_max": 0.0,
+          "lift_rm": 0.0,
+          "underprov_delta_max": 0.0,
+          "never_below_baseline": null
+        },
+        {
+          "family": "b-wrong-time",
+          "config": "regex-rule",
+          "n": 1,
+          "breach": 2.0,
+          "overprov_delta": 220.0,
+          "overprov_delta_max": 220.0,
+          "lift_rm": 195.0,
+          "underprov_delta_max": 0.0,
+          "never_below_baseline": true
+        },
+        {
+          "family": "b-wrong-time",
+          "config": "keda-cron",
+          "n": 1,
+          "breach": 2.0,
+          "overprov_delta": 701.0,
+          "overprov_delta_max": 701.0,
+          "lift_rm": 0.0,
+          "underprov_delta_max": 12.0,
+          "never_below_baseline": null
+        }
+      ],
+      "paired": {
+        "tidewatch-baseline": {
+          "events": {
+            "n": 150,
+            "breach_delta_sum": -768.0,
+            "breach_delta_median": -2.0,
+            "underprov_delta_sum": -4850.0,
+            "overprov_delta_sum": 78687.0,
+            "overprov_delta_median": 302.5,
+            "n_underprov_le": 150,
+            "share_underprov_le": 1.0
+          },
+          "all": {
+            "n": 190,
+            "breach_delta_sum": -768.0,
+            "breach_delta_median": -2.0,
+            "underprov_delta_sum": -4850.0,
+            "overprov_delta_sum": 84520.0,
+            "overprov_delta_median": 229.5,
+            "n_underprov_le": 190,
+            "share_underprov_le": 1.0,
+            "n_workloads": 310,
+            "n_workload_underprov_le": 310,
+            "share_workload_underprov_le": 1.0
+          }
+        },
+        "regex-rule": {
+          "events": {
+            "n": 150,
+            "breach_delta_sum": -18.0,
+            "breach_delta_median": 0.0,
+            "underprov_delta_sum": 45.0,
+            "overprov_delta_sum": 60097.0,
+            "overprov_delta_median": 192.0,
+            "n_underprov_le": 84,
+            "share_underprov_le": 0.56
+          },
+          "all": {
+            "n": 190,
+            "breach_delta_sum": -8.0,
+            "breach_delta_median": 0.0,
+            "underprov_delta_sum": 80.0,
+            "overprov_delta_sum": 59645.0,
+            "overprov_delta_median": 140.0,
+            "n_underprov_le": 119,
+            "share_underprov_le": 0.6263157894736842,
+            "n_workloads": 310,
+            "n_workload_underprov_le": 206,
+            "share_workload_underprov_le": 0.6645161290322581
+          }
+        }
+      },
+      "stats": {
+        "comparisons": [
+          {
+            "a": "tidewatch-agent",
+            "b": "tidewatch-baseline",
+            "metric": "breach_min",
+            "n": 38,
+            "mean_diff": -4.131578947368421,
+            "median_diff": -2.0,
+            "ci_lo": -5.921052631578948,
+            "ci_hi": -2.5526315789473686,
+            "p": 5.723797014714213e-07,
+            "no_difference": false,
+            "cliffs_delta": -0.7056786703601108,
+            "cliffs_label": "large",
+            "underpowered": false,
+            "p_holm": 5.151417313242792e-06
+          },
+          {
+            "a": "tidewatch-agent",
+            "b": "tidewatch-baseline",
+            "metric": "underprov_rm",
+            "n": 38,
+            "mean_diff": -25.31578947368421,
+            "median_diff": -12.5,
+            "ci_lo": -35.6578947368421,
+            "ci_hi": -16.263157894736842,
+            "p": 3.08832280597419e-07,
+            "no_difference": false,
+            "cliffs_delta": -0.5782548476454293,
+            "cliffs_label": "large",
+            "underpowered": false,
+            "p_holm": 3.08832280597419e-06
+          },
+          {
+            "a": "tidewatch-agent",
+            "b": "tidewatch-baseline",
+            "metric": "overprov_rm",
+            "n": 38,
+            "mean_diff": 364.6578947368421,
+            "median_diff": 225.5,
+            "ci_lo": 237.47105263157897,
+            "ci_hi": 521.6092105263157,
+            "p": 1.7577031288361695e-07,
+            "no_difference": false,
+            "cliffs_delta": 0.25277008310249305,
+            "cliffs_label": "small",
+            "underpowered": false,
+            "p_holm": 1.9334734417197865e-06
+          },
+          {
+            "a": "tidewatch-agent",
+            "b": "regex-rule",
+            "metric": "breach_min",
+            "n": 38,
+            "mean_diff": -0.13157894736842105,
+            "median_diff": 0.0,
+            "ci_lo": -0.3684210526315789,
+            "ci_hi": 0.07894736842105263,
+            "p": 0.4097067254465748,
+            "no_difference": false,
+            "cliffs_delta": -0.055401662049861494,
+            "cliffs_label": "negligible",
+            "underpowered": false,
+            "p_holm": 0.8194134508931497
+          },
+          {
+            "a": "tidewatch-agent",
+            "b": "regex-rule",
+            "metric": "underprov_rm",
+            "n": 38,
+            "mean_diff": 0.631578947368421,
+            "median_diff": 0.0,
+            "ci_lo": -0.7894736842105263,
+            "ci_hi": 1.8157894736842106,
+            "p": 0.049946160935171006,
+            "no_difference": false,
+            "cliffs_delta": 0.17105263157894737,
+            "cliffs_label": "small",
+            "underpowered": false,
+            "p_holm": 0.149838482805513
+          },
+          {
+            "a": "tidewatch-agent",
+            "b": "regex-rule",
+            "metric": "overprov_rm",
+            "n": 38,
+            "mean_diff": 233.73684210526315,
+            "median_diff": 153.0,
+            "ci_lo": 101.31381578947368,
+            "ci_hi": 383.3690789473684,
+            "p": 2.5885977372521946e-06,
+            "no_difference": false,
+            "cliffs_delta": 0.1523545706371191,
+            "cliffs_label": "small",
+            "underpowered": false,
+            "p_holm": 2.0708781898017556e-05
+          },
+          {
+            "a": "tidewatch-baseline",
+            "b": "hpa",
+            "metric": "breach_min",
+            "n": 38,
+            "mean_diff": -1.9473684210526316,
+            "median_diff": 0.0,
+            "ci_lo": -3.5526315789473686,
+            "ci_hi": -0.8421052631578947,
+            "p": 0.0002884328539232895,
+            "no_difference": false,
+            "cliffs_delta": -0.14058171745152354,
+            "cliffs_label": "negligible",
+            "underpowered": false,
+            "p_holm": 0.0014421642696164473
+          },
+          {
+            "a": "tidewatch-baseline",
+            "b": "hpa",
+            "metric": "underprov_rm",
+            "n": 38,
+            "mean_diff": -47.31578947368421,
+            "median_diff": -32.0,
+            "ci_lo": -65.6328947368421,
+            "ci_hi": -31.89407894736843,
+            "p": 8.669632701229845e-08,
+            "no_difference": false,
+            "cliffs_delta": -0.45083102493074795,
+            "cliffs_label": "medium",
+            "underpowered": false,
+            "p_holm": 1.2066986630491043e-06
+          },
+          {
+            "a": "tidewatch-baseline",
+            "b": "hpa",
+            "metric": "overprov_rm",
+            "n": 38,
+            "mean_diff": 666.7894736842105,
+            "median_diff": 623.5,
+            "ci_lo": 515.8671052631579,
+            "ci_hi": 828.6848684210527,
+            "p": 8.044657753660696e-08,
+            "no_difference": false,
+            "cliffs_delta": 0.8344875346260388,
+            "cliffs_label": "large",
+            "underpowered": false,
+            "p_holm": 1.2066986630491043e-06
+          },
+          {
+            "a": "tidewatch-baseline",
+            "b": "keda-prometheus",
+            "metric": "breach_min",
+            "n": 38,
+            "mean_diff": -1.9473684210526316,
+            "median_diff": 0.0,
+            "ci_lo": -3.5526315789473686,
+            "ci_hi": -0.8421052631578947,
+            "p": 0.0002884328539232895,
+            "no_difference": false,
+            "cliffs_delta": -0.14058171745152354,
+            "cliffs_label": "negligible",
+            "underpowered": false,
+            "p_holm": 0.0014421642696164473
+          },
+          {
+            "a": "tidewatch-baseline",
+            "b": "keda-prometheus",
+            "metric": "underprov_rm",
+            "n": 38,
+            "mean_diff": -47.31578947368421,
+            "median_diff": -32.0,
+            "ci_lo": -65.6328947368421,
+            "ci_hi": -31.89407894736843,
+            "p": 8.669632701229845e-08,
+            "no_difference": false,
+            "cliffs_delta": -0.45083102493074795,
+            "cliffs_label": "medium",
+            "underpowered": false,
+            "p_holm": 1.2066986630491043e-06
+          },
+          {
+            "a": "tidewatch-baseline",
+            "b": "keda-prometheus",
+            "metric": "overprov_rm",
+            "n": 38,
+            "mean_diff": 667.078947368421,
+            "median_diff": 623.5,
+            "ci_lo": 516.1532894736841,
+            "ci_hi": 828.9230263157895,
+            "p": 8.044657753660696e-08,
+            "no_difference": false,
+            "cliffs_delta": 0.8344875346260388,
+            "cliffs_label": "large",
+            "underpowered": false,
+            "p_holm": 1.2066986630491043e-06
+          },
+          {
+            "a": "regex-rule",
+            "b": "keda-cron",
+            "metric": "breach_min",
+            "n": 38,
+            "mean_diff": -0.39473684210526316,
+            "median_diff": 0.0,
+            "ci_lo": -1.3421052631578947,
+            "ci_hi": 0.21052631578947367,
+            "p": 0.7705981887006054,
+            "no_difference": false,
+            "cliffs_delta": 0.024238227146814405,
+            "cliffs_label": "negligible",
+            "underpowered": false,
+            "p_holm": 0.8194134508931497
+          },
+          {
+            "a": "regex-rule",
+            "b": "keda-cron",
+            "metric": "underprov_rm",
+            "n": 38,
+            "mean_diff": -29.36842105263158,
+            "median_diff": -6.5,
+            "ci_lo": -45.26315789473684,
+            "ci_hi": -15.736184210526325,
+            "p": 1.558311720637216e-05,
+            "no_difference": false,
+            "cliffs_delta": -0.35664819944598336,
+            "cliffs_label": "medium",
+            "underpowered": false,
+            "p_holm": 0.00010908182044460513
+          },
+          {
+            "a": "regex-rule",
+            "b": "keda-cron",
+            "metric": "overprov_rm",
+            "n": 38,
+            "mean_diff": -508.2631578947368,
+            "median_diff": -431.0,
+            "ci_lo": -707.3072368421052,
+            "ci_hi": -323.65723684210525,
+            "p": 2.441265845565429e-05,
+            "no_difference": false,
+            "cliffs_delta": -0.23407202216066483,
+            "cliffs_label": "small",
+            "underpowered": false,
+            "p_holm": 0.00014647595073392575
+          }
+        ],
+        "friedman": {
+          "configs": [
+            "hpa",
+            "keda-prometheus",
+            "keda-cron",
+            "tidewatch-baseline",
+            "regex-rule",
+            "tidewatch-agent",
+            "oracle"
+          ],
+          "excluded": [],
+          "n": 38,
+          "k": 7,
+          "chi2": 163.60806916426506,
+          "p": 1.0188154443868182e-32,
+          "mean_ranks": {
+            "hpa": 5.7894736842105265,
+            "keda-prometheus": 5.7894736842105265,
+            "keda-cron": 2.973684210526316,
+            "tidewatch-baseline": 5.078947368421052,
+            "regex-rule": 2.9473684210526314,
+            "tidewatch-agent": 2.8684210526315788,
+            "oracle": 2.5526315789473686
+          },
+          "nemenyi_cd": 1.461171561673825,
+          "underpowered": false
+        }
+      },
+      "prescale": [
+        {
+          "config": "hpa",
+          "family": "flash-3x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -315.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "hpa",
+          "family": "flash-5x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -225.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "hpa",
+          "family": "cascade-4x",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": -345.0,
+          "prescale_iqr": [
+            -382.5,
+            -300.0
+          ],
+          "n_override": 0,
+          "n_never_override": 18
+        },
+        {
+          "config": "hpa",
+          "family": "flash-5x-slow",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -360.0,
+          "prescale_iqr": [
+            -360.0,
+            -315.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "hpa",
+          "family": "cascade-4x-slow",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": -480.0,
+          "prescale_iqr": [
+            -562.5,
+            -480.0
+          ],
+          "n_override": 0,
+          "n_never_override": 18
+        },
+        {
+          "config": "hpa",
+          "family": "b-adversarial",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -180.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 1
+        },
+        {
+          "config": "hpa",
+          "family": "b-wrong-time",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -180.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 1
+        },
+        {
+          "config": "keda-prometheus",
+          "family": "flash-3x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -315.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "keda-prometheus",
+          "family": "flash-5x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -225.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "keda-prometheus",
+          "family": "cascade-4x",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": -345.0,
+          "prescale_iqr": [
+            -382.5,
+            -300.0
+          ],
+          "n_override": 0,
+          "n_never_override": 18
+        },
+        {
+          "config": "keda-prometheus",
+          "family": "flash-5x-slow",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -360.0,
+          "prescale_iqr": [
+            -360.0,
+            -315.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "keda-prometheus",
+          "family": "cascade-4x-slow",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": -480.0,
+          "prescale_iqr": [
+            -562.5,
+            -480.0
+          ],
+          "n_override": 0,
+          "n_never_override": 18
+        },
+        {
+          "config": "keda-prometheus",
+          "family": "b-adversarial",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -180.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 1
+        },
+        {
+          "config": "keda-prometheus",
+          "family": "b-wrong-time",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -180.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 1
+        },
+        {
+          "config": "keda-cron",
+          "family": "flash-3x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": 840.0,
+          "prescale_iqr": [
+            840.0,
+            840.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "keda-cron",
+          "family": "flash-5x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": 840.0,
+          "prescale_iqr": [
+            840.0,
+            840.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "keda-cron",
+          "family": "cascade-4x",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": 930.0,
+          "prescale_iqr": [
+            840.0,
+            1020.0
+          ],
+          "n_override": 0,
+          "n_never_override": 18
+        },
+        {
+          "config": "keda-cron",
+          "family": "flash-5x-slow",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": 690.0,
+          "prescale_iqr": [
+            660.0,
+            720.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "keda-cron",
+          "family": "cascade-4x-slow",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": 780.0,
+          "prescale_iqr": [
+            720.0,
+            840.0
+          ],
+          "n_override": 0,
+          "n_never_override": 18
+        },
+        {
+          "config": "keda-cron",
+          "family": "b-adversarial",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": 840.0,
+          "prescale_iqr": [
+            840.0,
+            840.0
+          ],
+          "n_override": 0,
+          "n_never_override": 1
+        },
+        {
+          "config": "keda-cron",
+          "family": "b-wrong-time",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -180.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 1
+        },
+        {
+          "config": "tidewatch-baseline",
+          "family": "flash-3x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -180.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "tidewatch-baseline",
+          "family": "flash-5x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -225.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "tidewatch-baseline",
+          "family": "cascade-4x",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": -330.0,
+          "prescale_iqr": [
+            -360.0,
+            -300.0
+          ],
+          "n_override": 0,
+          "n_never_override": 18
+        },
+        {
+          "config": "tidewatch-baseline",
+          "family": "flash-5x-slow",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -360.0,
+          "prescale_iqr": [
+            -360.0,
+            -315.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "tidewatch-baseline",
+          "family": "cascade-4x-slow",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": -480.0,
+          "prescale_iqr": [
+            -532.5,
+            -480.0
+          ],
+          "n_override": 0,
+          "n_never_override": 18
+        },
+        {
+          "config": "tidewatch-baseline",
+          "family": "b-adversarial",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -180.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 1
+        },
+        {
+          "config": "tidewatch-baseline",
+          "family": "b-wrong-time",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -180.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 1
+        },
+        {
+          "config": "regex-rule",
+          "family": "flash-3x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": 120.0,
+          "prescale_iqr": [
+            120.0,
+            120.0
+          ],
+          "n_override": 6,
+          "n_never_override": 0,
+          "override_median": 180.0,
+          "override_iqr": [
+            180.0,
+            180.0
+          ]
+        },
+        {
+          "config": "regex-rule",
+          "family": "flash-5x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": 120.0,
+          "prescale_iqr": [
+            120.0,
+            120.0
+          ],
+          "n_override": 6,
+          "n_never_override": 0,
+          "override_median": 180.0,
+          "override_iqr": [
+            180.0,
+            180.0
+          ]
+        },
+        {
+          "config": "regex-rule",
+          "family": "cascade-4x",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": 165.0,
+          "prescale_iqr": [
+            120.0,
+            210.0
+          ],
+          "n_override": 18,
+          "n_never_override": 0,
+          "override_median": 270.0,
+          "override_iqr": [
+            180.0,
+            360.0
+          ]
+        },
+        {
+          "config": "regex-rule",
+          "family": "flash-5x-slow",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": 60.0,
+          "prescale_iqr": [
+            -45.0,
+            120.0
+          ],
+          "n_override": 6,
+          "n_never_override": 0,
+          "override_median": 330.0,
+          "override_iqr": [
+            210.0,
+            360.0
+          ]
+        },
+        {
+          "config": "regex-rule",
+          "family": "cascade-4x-slow",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": 120.0,
+          "prescale_iqr": [
+            -45.0,
+            142.5
+          ],
+          "n_override": 18,
+          "n_never_override": 0,
+          "override_median": 360.0,
+          "override_iqr": [
+            315.0,
+            450.0
+          ]
+        },
+        {
+          "config": "regex-rule",
+          "family": "b-adversarial",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": 120.0,
+          "prescale_iqr": [
+            120.0,
+            120.0
+          ],
+          "n_override": 1,
+          "n_never_override": 0,
+          "override_median": 180.0,
+          "override_iqr": [
+            180.0,
+            180.0
+          ]
+        },
+        {
+          "config": "regex-rule",
+          "family": "b-wrong-time",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -180.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 1
+        },
+        {
+          "config": "tidewatch-agent",
+          "family": "flash-3x",
+          "n_rows": 30,
+          "n_prescale": 30,
+          "n_never_prescale": 0,
+          "prescale_median": 240.0,
+          "prescale_iqr": [
+            -180.0,
+            330.0
+          ],
+          "n_override": 29,
+          "n_never_override": 1,
+          "override_median": 300.0,
+          "override_iqr": [
+            300.0,
+            420.0
+          ]
+        },
+        {
+          "config": "tidewatch-agent",
+          "family": "flash-5x",
+          "n_rows": 30,
+          "n_prescale": 30,
+          "n_never_prescale": 0,
+          "prescale_median": 240.0,
+          "prescale_iqr": [
+            -180.0,
+            405.0
+          ],
+          "n_override": 29,
+          "n_never_override": 1,
+          "override_median": 300.0,
+          "override_iqr": [
+            300.0,
+            600.0
+          ]
+        },
+        {
+          "config": "tidewatch-agent",
+          "family": "cascade-4x",
+          "n_rows": 90,
+          "n_prescale": 90,
+          "n_never_prescale": 0,
+          "prescale_median": 405.0,
+          "prescale_iqr": [
+            240.0,
+            540.0
+          ],
+          "n_override": 88,
+          "n_never_override": 2,
+          "override_median": 480.0,
+          "override_iqr": [
+            390.0,
+            690.0
+          ]
+        },
+        {
+          "config": "tidewatch-agent",
+          "family": "flash-5x-slow",
+          "n_rows": 30,
+          "n_prescale": 30,
+          "n_never_prescale": 0,
+          "prescale_median": 120.0,
+          "prescale_iqr": [
+            -225.0,
+            360.0
+          ],
+          "n_override": 30,
+          "n_never_override": 0,
+          "override_median": 480.0,
+          "override_iqr": [
+            360.0,
+            600.0
+          ]
+        },
+        {
+          "config": "tidewatch-agent",
+          "family": "cascade-4x-slow",
+          "n_rows": 90,
+          "n_prescale": 90,
+          "n_never_prescale": 0,
+          "prescale_median": 240.0,
+          "prescale_iqr": [
+            60.0,
+            360.0
+          ],
+          "n_override": 89,
+          "n_never_override": 1,
+          "override_median": 570.0,
+          "override_iqr": [
+            390.0,
+            690.0
+          ]
+        },
+        {
+          "config": "tidewatch-agent",
+          "family": "b-adversarial",
+          "n_rows": 5,
+          "n_prescale": 5,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -180.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 5
+        },
+        {
+          "config": "tidewatch-agent",
+          "family": "b-wrong-time",
+          "n_rows": 5,
+          "n_prescale": 5,
+          "n_never_prescale": 0,
+          "prescale_median": -180.0,
+          "prescale_iqr": [
+            -180.0,
+            -180.0
+          ],
+          "n_override": 0,
+          "n_never_override": 5
+        },
+        {
+          "config": "oracle",
+          "family": "flash-3x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -120.0,
+          "prescale_iqr": [
+            -120.0,
+            -120.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "oracle",
+          "family": "flash-5x",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -120.0,
+          "prescale_iqr": [
+            -165.0,
+            -120.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "oracle",
+          "family": "cascade-4x",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": -270.0,
+          "prescale_iqr": [
+            -300.0,
+            -240.0
+          ],
+          "n_override": 0,
+          "n_never_override": 18
+        },
+        {
+          "config": "oracle",
+          "family": "flash-5x-slow",
+          "n_rows": 6,
+          "n_prescale": 6,
+          "n_never_prescale": 0,
+          "prescale_median": -120.0,
+          "prescale_iqr": [
+            -120.0,
+            -75.0
+          ],
+          "n_override": 0,
+          "n_never_override": 6
+        },
+        {
+          "config": "oracle",
+          "family": "cascade-4x-slow",
+          "n_rows": 18,
+          "n_prescale": 18,
+          "n_never_prescale": 0,
+          "prescale_median": -240.0,
+          "prescale_iqr": [
+            -270.0,
+            -240.0
+          ],
+          "n_override": 0,
+          "n_never_override": 18
+        },
+        {
+          "config": "oracle",
+          "family": "b-adversarial",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": -120.0,
+          "prescale_iqr": [
+            -120.0,
+            -120.0
+          ],
+          "n_override": 0,
+          "n_never_override": 1
+        },
+        {
+          "config": "oracle",
+          "family": "b-wrong-time",
+          "n_rows": 1,
+          "n_prescale": 1,
+          "n_never_prescale": 0,
+          "prescale_median": -120.0,
+          "prescale_iqr": [
+            -120.0,
+            -120.0
+          ],
+          "n_override": 0,
+          "n_never_override": 1
+        }
+      ]
+    }
+  }
+}
