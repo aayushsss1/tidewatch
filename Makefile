@@ -132,12 +132,13 @@ SCENARIO ?= w1-cascade-4x-slow
 REPLAY_OUT ?= bin/replay-$(SCENARIO)
 REPLAY_CONFIGS ?= hpa,keda-prometheus,keda-cron,tidewatch-baseline,regex-rule,oracle
 REPLAY_PROVIDER ?= scripted
+REPLAY_MAX_USD ?= 1
 
 .PHONY: bench-replay
 bench-replay: build-bench setup-envtest ## Replay figure for one scenario (free by default: scripted provider, no agent): make bench-replay SCENARIO=w1-cascade-4x-slow [REPLAY_CONFIGS=...,tidewatch-agent,... REPLAY_PROVIDER=anthropic (paid, needs ANTHROPIC_API_KEY)] -> docs/benchmarks/figures/replay-<scenario>.png.
 	rm -rf "$(REPLAY_OUT)"
 	$(BENCH_ENV) bin/tidewatch-bench run --matrix sim/matrices/headline.yaml --out "$(REPLAY_OUT)" \
-		--provider $(REPLAY_PROVIDER) --only "headline/$(SCENARIO)" --config $(REPLAY_CONFIGS) --guardrails matched --timeline
+		--provider $(REPLAY_PROVIDER) --only "headline/$(SCENARIO)" --config $(REPLAY_CONFIGS) --guardrails matched --timeline --max-usd $(REPLAY_MAX_USD)
 	@test -x "$(BENCH_VENV)/bin/python" || python3 -m venv "$(BENCH_VENV)"
 	@if ! cmp -s scripts/bench/requirements.txt "$(BENCH_VENV)/.requirements.installed"; then \
 		"$(BENCH_VENV)/bin/pip" install -q --require-hashes -r scripts/bench/requirements.txt && cp scripts/bench/requirements.txt "$(BENCH_VENV)/.requirements.installed"; fi
