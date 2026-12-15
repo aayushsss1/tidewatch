@@ -10,7 +10,7 @@ jobs:
   test-e2e:
     permissions:
       contents: read
-    name: Run on Ubuntu
+    name: Kind end-to-end
     runs-on: ubuntu-latest
     steps:
       - name: Clone the code
